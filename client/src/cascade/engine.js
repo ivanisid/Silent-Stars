@@ -5,12 +5,24 @@
 // Текст підміняється через nodeValue текстових вузлів і завжди відкочується: orig зберігає
 // первісне значення, а __casc — підставлене; якщо React тим часом перерендерив вузол,
 // рушій не повертає в нього чужий текст. Поля вводу, <option>, <textarea> і власні
-// накладки (data-casc-msg) не чіпаються.
+// накладки (data-casc-msg) не чіпаються. Вікна редагування теж: усе всередині contenteditable
+// (редактор документів ГМ) і будь-яке вікно/панель/форма, де є поле для тексту чи числа
+// (редактор магазину, цін тощо), а також [data-casc-off] — каскад їх не змінює і не ламає.
 //
 // Хуки замість селекторів за inline-стилями: панелі — .ss-panel / .card / [data-panel],
 // інтерактивні — button, a, input, select, label, [role=button], [data-interactive].
 
 const PANELS = '.ss-panel, .card, [data-panel]';
+// Вікна редагування: каскад не міняє в них текст і не накладає на них ефектів.
+const EDITABLE = '[contenteditable]:not([contenteditable="false"]), textarea, select, input:not([type]), input[type="text"], input[type="number"], input[type="search"], input[type="email"], input[type="url"], input[type="tel"], input[type="password"], input[type="date"], input[type="datetime-local"], input[type="time"]';
+const EDIT_HOSTS = '.modal-box, .modal-backdrop, [role="dialog"], form, .ss-panel, .card, [data-panel]';
+const editing = el => {
+  if (!el) return false;
+  if (el.closest('[contenteditable]:not([contenteditable="false"]), [data-casc-off]')) return true;
+  for (let h = el.closest(EDIT_HOSTS); h; h = h.parentElement && h.parentElement.closest(EDIT_HOSTS)) if (h.querySelector(EDITABLE)) return true;
+  const a = document.activeElement;
+  return !!(a && a !== document.body && a.matches(EDITABLE) && el.contains(a));
+};
 
 // Продакшн-налаштування (у прототипі — Tweaks): варіант AB, шлейф «Минуле і майбутнє»,
 // стадія росте сама. HUD стадії з прототипу свідомо не показується.
@@ -47,13 +59,13 @@ export function start(getOpts = defaultOpts) {
   const scan = () => {
     nodes = [];
     const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, { acceptNode: n => {
-      const p = n.parentElement; if (!p || /^(SCRIPT|STYLE|OPTION|TEXTAREA)$/.test(p.tagName) || p.closest('[data-casc-msg]')) return 2;
+      const p = n.parentElement; if (!p || /^(SCRIPT|STYLE|OPTION|TEXTAREA)$/.test(p.tagName) || p.closest('[data-casc-msg]') || editing(p)) return 2;
       const r = p.getBoundingClientRect(); if (!r.width || r.bottom < 0 || r.top > innerHeight) return 2;
       return n.nodeValue.trim().length > 1 ? 1 : 2; } });
     while (w.nextNode()) nodes.push(w.currentNode);
   };
-  const free = f => nodes.filter(n => n.isConnected && !orig.has(n) && f(n.nodeValue));
-  const panels = () => [...document.querySelectorAll(PANELS)].filter(e => { if (e.closest('[data-casc-fx]')) return false; const r = e.getBoundingClientRect(); return r.width > 140 && r.height > 50 && r.bottom > 0 && r.top < innerHeight; });
+  const free = f => nodes.filter(n => n.isConnected && !orig.has(n) && f(n.nodeValue) && !editing(n.parentElement));
+  const panels = () => [...document.querySelectorAll(PANELS)].filter(e => { if (e.closest('[data-casc-fx]') || editing(e)) return false; const r = e.getBoundingClientRect(); return r.width > 140 && r.height > 50 && r.bottom > 0 && r.top < innerHeight; });
   const corrupt = () => {
     const n = pick(free(() => true)); if (!n) return;
     const o = n.nodeValue, p = n.parentElement;
@@ -83,7 +95,7 @@ export function start(getOpts = defaultOpts) {
     f();
   };
   // A · precognition: hover lands where the cursor is going; time runs backwards
-  const at = (x, y) => { const e = document.elementFromPoint(x, y); return e && !e.closest('[data-casc-fx]') ? e.closest(INTER) : null; };
+  const at = (x, y) => { const e = document.elementFromPoint(x, y); return e && !e.closest('[data-casc-fx]') && !editing(e) ? e.closest(INTER) : null; };
   const setPre = el => {
     if (precog === el) return;
     if (precog) delete precog.dataset.precog;
@@ -192,7 +204,7 @@ export function start(getOpts = defaultOpts) {
   };
   const loop = () => { raf = requestAnimationFrame(loop); if (t0 && V.includes('B') && on()) trail(); };
   const onClick = e => {
-    if (!on() || !V.includes('B') || e.target.closest('[data-casc-fx]')) return;
+    if (!on() || !V.includes('B') || e.target.closest('[data-casc-fx]') || editing(e.target)) return;
     const x = e.clientX, y = e.clientY, el = e.target.closest(INTER) || e.target;
     for (let k = 1; k <= (stage >= 2 ? 2 : 1); k++) later(() => {
       const d = fx('position:fixed;z-index:9999;pointer-events:none;left:' + x + 'px;top:' + y + 'px;width:10px;height:10px;margin:-5px 0 0 -5px;border:1px solid #ff4fd8;border-radius:50%;box-shadow:0 0 10px #4fe3ff;transition:transform .7s ease-out,opacity .7s;opacity:.9');
