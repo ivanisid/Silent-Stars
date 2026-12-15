@@ -395,7 +395,7 @@ function Editor({ entry, initialDoc, entries, userId, onCancel, onSave, onDone }
       right={(
         <>
           <span className={`ss-ced-status ${status}`} role="status">{STATUS[status]}</span>
-          <button type="button" className="btn-ghost sm" disabled={busy} onClick={() => onCancel(idRef.current)}>СКАСУВАТИ</button>
+          <button type="button" className="btn-ghost sm" disabled={busy} onClick={() => onCancel(idRef.current)}>ЗАКРИТИ</button>
           <button type="button" className="btn-gm sm" disabled={busy || !editor} onClick={save}>{busy ? 'ЗБЕРЕЖЕННЯ…' : 'ЗБЕРЕГТИ'}</button>
         </>
       )}
