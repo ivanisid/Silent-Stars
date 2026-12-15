@@ -68,6 +68,9 @@ export default function GmDocsSection() {
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState('');
   const [ask, confirmEl] = useConfirm();
+  // id нового документа, створеного автозбереженням: адреса стає ?edit=<id>, а редактор
+  // лишається тим самим (той самий key), щоб не втратити курсор і стан.
+  const [createdId, setCreatedId] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -96,8 +99,10 @@ export default function GmDocsSection() {
 
   async function save(draft) {
     const id = await api.saveGmDoc(draft);
+    if (!draft.id) setCreatedId(id);
     await load();
-    setParams({ doc: id });
+    if (!draft.id) setParams({ edit: id }, { replace: true });
+    return id;
   }
 
   async function remove(doc) {
@@ -122,12 +127,13 @@ export default function GmDocsSection() {
     return (
       <Suspense fallback={null}>
         <DocEditor
-          key={editParam}
+          key={createdId && editParam === createdId ? 'new' : editParam}
           entry={doc}
           entries={docs}
           userId={user?.id}
-          onCancel={() => setParams(doc ? { doc: doc.id } : {})}
+          onCancel={(id) => setParams(id ? { doc: id } : {})}
           onSave={save}
+          onDone={(id) => setParams({ doc: id })}
         />
       </Suspense>
     );

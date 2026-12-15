@@ -1892,6 +1892,8 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 
 /* Редактор документа: назва, доступ, панель кнопок, текст; підказка згадок. */
 .ss-ced-main { min-width: 0; }
+.ss-ced-status { align-self: center; margin-right: 6px; font-size: 10px; letter-spacing: 2px; color: var(--text-dim); white-space: nowrap; }
+.ss-ced-status.dirty { color: var(--gm-ink); }
 .ss-ced-title { display: block; width: 100%; box-sizing: border-box; padding: 16px 18px 12px; background: transparent; border: none; border-bottom: 1px solid var(--rule); color: var(--text-bright); font: inherit; font-size: 22px; letter-spacing: 1px; outline: none; }
 .ss-ced-title::placeholder { color: var(--text-dimmer); }
 .ss-ced-access { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 18px; border-bottom: 1px solid var(--rule); }

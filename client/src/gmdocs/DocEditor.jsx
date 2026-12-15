@@ -11,6 +11,12 @@ import { imageUrls } from './images.js';
 // Редактор документа ГМа (вкладка ДОКУМЕНТИ в ГМ-панелі), завантажується окремим файлом.
 // Назва, «Хто має доступ до цього файлу», панель кнопок і текст (візуальний редактор TipTap).
 // Документ зберігається як JSON (chronicle_entries.doc), простий текст — у body для пошуку.
+// Автозбереження: через AUTOSAVE_MS після останньої зміни документ сам пишеться на сервер
+// (якщо є назва і жодна картинка не вантажиться). Новий документ створюється першим таким
+// збереженням. ЗБЕРЕГТИ / Ctrl+S — зберегти одразу й закрити редактор.
+
+const AUTOSAVE_MS = 2000;
+const STATUS = { saved: 'ЗБЕРЕЖЕНО', dirty: 'НЕ ЗБЕРЕЖЕНО', saving: 'ЗБЕРЕЖЕННЯ…' };
 
 const ImageWithPath = Image.extend({
   addAttributes() {
@@ -214,16 +220,82 @@ function Toolbar({ editor, onImage, uploading }) {
   );
 }
 
-function Editor({ entry, initialDoc, entries, userId, onCancel, onSave }) {
+function Editor({ entry, initialDoc, entries, userId, onCancel, onSave, onDone }) {
   const isAuthor = !entry || entry.authorId === userId;
   const [title, setTitle] = useState(entry?.title || '');
   const [visibility, setVisibility] = useState(entry?.visibility || 'gms');
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(0);
   const [error, setError] = useState('');
+  const [status, setStatus] = useState(entry ? 'saved' : 'dirty');
   const entriesRef = useRef(entries);
   entriesRef.current = entries;
   const editorRef = useRef(null);
+  // Останні значення для збереження поза рендером (таймер, Ctrl+S).
+  const live = useRef({});
+  live.current = { title, visibility, uploading };
+  // rev — лічильник змін, savedRev — який із них уже на сервері; idRef — id документа
+  // (з'являється після першого збереження нового); inflight — запит, що зараз іде.
+  const rev = useRef(0);
+  const savedRev = useRef(0);
+  const idRef = useRef(entry?.id || null);
+  const inflight = useRef(null);
+  const timer = useRef(0);
+  const autoRef = useRef(null);
+
+  const touch = () => {
+    rev.current += 1;
+    setStatus('dirty');
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => autoRef.current(), AUTOSAVE_MS);
+  };
+  const touchRef = useRef(touch);
+  touchRef.current = touch;
+
+  // Записати поточний стан на сервер (чекає на попередній запит). Повертає id документа.
+  async function persist() {
+    while (inflight.current) await inflight.current.catch(() => {});
+    const r = rev.current;
+    if (r === savedRev.current && idRef.current) return idRef.current;
+    const { title: t, visibility: v, uploading: up } = live.current;
+    if (!t.trim()) throw new Error('Вкажіть назву.');
+    if (up) throw new Error('Зачекайте, картинка ще завантажується.');
+    const doc = stripImageSrc(editorRef.current.getJSON());
+    setStatus('saving');
+    const req = onSave({ id: idRef.current, title: t.trim(), visibility: v, doc, body: docText(doc) });
+    inflight.current = req;
+    try {
+      idRef.current = await req;
+      savedRev.current = r;
+      setStatus(rev.current === r ? 'saved' : 'dirty');
+      return idRef.current;
+    } catch (err) {
+      setStatus('dirty');
+      throw err;
+    } finally {
+      inflight.current = null;
+    }
+  }
+
+  autoRef.current = () => {
+    const { title: t, uploading: up } = live.current;
+    if (!t.trim() || up || !editorRef.current) return;
+    persist().then(() => setError(''), (err) => setError(err.message));
+  };
+
+  useEffect(() => {
+    const onLeave = (e) => {
+      if (rev.current !== savedRev.current || inflight.current) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onLeave);
+    return () => {
+      window.removeEventListener('beforeunload', onLeave);
+      clearTimeout(timer.current);
+    };
+  }, []);
 
   async function insertImages(files, pos) {
     const imgs = files.filter((f) => f.type.startsWith('image/'));
@@ -267,6 +339,7 @@ function Editor({ entry, initialDoc, entries, userId, onCancel, onSave }) {
       }),
     ],
     content: initialDoc,
+    onUpdate: () => touchRef.current(),
     editorProps: {
       attributes: { class: 'ss-prose ss-doc ss-ced-doc', 'aria-label': 'ТЕКСТ' },
       handlePaste: (view, event) => {
@@ -289,13 +362,11 @@ function Editor({ entry, initialDoc, entries, userId, onCancel, onSave }) {
   editorRef.current = editor;
 
   async function save() {
-    if (!title.trim()) return setError('Вкажіть назву.');
-    if (uploading) return setError('Зачекайте, картинка ще завантажується.');
-    const doc = stripImageSrc(editor.getJSON());
+    clearTimeout(timer.current);
     setBusy(true);
     setError('');
     try {
-      await onSave({ id: entry?.id || null, title: title.trim(), visibility, doc, body: docText(doc) });
+      onDone(await persist());
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -323,7 +394,8 @@ function Editor({ entry, initialDoc, entries, userId, onCancel, onSave }) {
       title={entry ? 'ДОКУМЕНТ' : 'НОВИЙ ДОКУМЕНТ'}
       right={(
         <>
-          <button type="button" className="btn-ghost sm" disabled={busy} onClick={onCancel}>СКАСУВАТИ</button>
+          <span className={`ss-ced-status ${status}`} role="status">{STATUS[status]}</span>
+          <button type="button" className="btn-ghost sm" disabled={busy} onClick={() => onCancel(idRef.current)}>СКАСУВАТИ</button>
           <button type="button" className="btn-gm sm" disabled={busy || !editor} onClick={save}>{busy ? 'ЗБЕРЕЖЕННЯ…' : 'ЗБЕРЕГТИ'}</button>
         </>
       )}
@@ -335,14 +407,14 @@ function Editor({ entry, initialDoc, entries, userId, onCancel, onSave }) {
         aria-label="НАЗВА"
         placeholder="НАЗВА"
         value={title}
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => { setTitle(e.target.value); touch(); }}
         autoFocus={!entry}
       />
       <div className="ss-ced-access">
         <span className="lbl">ХТО МАЄ ДОСТУП ДО ЦЬОГО ФАЙЛУ</span>
         <div className="ss-seg sm">
           {VISIBILITY.map((v) => (
-            <button key={v.key} type="button" className={visibility === v.key ? 'on' : ''} aria-pressed={visibility === v.key} disabled={!isAuthor} onClick={() => setVisibility(v.key)}>{v.label}</button>
+            <button key={v.key} type="button" className={visibility === v.key ? 'on' : ''} aria-pressed={visibility === v.key} disabled={!isAuthor} onClick={() => { if (v.key !== visibility) { setVisibility(v.key); touch(); } }}>{v.label}</button>
           ))}
         </div>
       </div>
