@@ -1,0 +1,582 @@
+// Генератор континенту. Чиста функція від seed і часток біомів — працює у воркері.
+//
+// 1. Рельєф на грубій сітці GW×GH (пів роздільності): fbm із викривленням координат,
+//    еліпс континенту, гребені гір. Рівень моря — квантиль, лишається найбільший материк.
+// 2. Гідрологія: priority-flood від океану заповнює западини (глибокі — озера),
+//    стік за найкрутішим спуском, накопичення води → річки.
+// 3. Біоми: клітинки ~32px отримують біом так, щоб частки збігались із заданими
+//    (ціна на біом підбирається ітеративно), межі клітинок викривлені шумом.
+// 4. Растр W×H: смуги висот, колір біому, візерунок, вода, лінія берега.
+
+import { BIOMES, patternCov } from './biomes.js';
+import { fbm, rng, simplex } from './noise.js';
+
+export const W = 1600;
+export const H = 1200;
+const S = 2;
+const GW = W / S;
+const GH = H / S;
+const N = GW * GH;
+const LAND_FRACTION = 0.5;
+const CS = 16; // клітинка біому в координатах грубої сітки
+const CW = Math.ceil(GW / CS);
+const CH = Math.ceil(GH / CS);
+
+// Межі смуг висот (частка від найвищої точки). Смуги 0–5 — колір біому, 6–10 — гори.
+const BANDS = [0.03, 0.08, 0.15, 0.23, 0.32, 0.42, 0.53, 0.64, 0.76, 0.88];
+const VEG_MAX_BAND = 6;
+
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const smooth = (a, b, v) => {
+  const t = clamp01((v - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+
+const NB8X = [-1, 0, 1, -1, 1, -1, 0, 1];
+const NB8Y = [-1, -1, -1, 0, 0, 1, 1, 1];
+
+class Heap {
+  constructor(n) {
+    this.k = new Float64Array(n);
+    this.v = new Int32Array(n);
+    this.n = 0;
+  }
+  push(key, val) {
+    let i = this.n++;
+    const { k, v } = this;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (k[p] <= key) break;
+      k[i] = k[p];
+      v[i] = v[p];
+      i = p;
+    }
+    k[i] = key;
+    v[i] = val;
+  }
+  pop() {
+    const { k, v } = this;
+    const top = v[0];
+    const n = --this.n;
+    if (n > 0) {
+      const key = k[n];
+      const val = v[n];
+      let i = 0;
+      for (;;) {
+        let c = 2 * i + 1;
+        if (c >= n) break;
+        if (c + 1 < n && k[c + 1] < k[c]) c++;
+        if (k[c] >= key) break;
+        k[i] = k[c];
+        v[i] = v[c];
+        i = c;
+      }
+      k[i] = key;
+      v[i] = val;
+    }
+    return top;
+  }
+}
+
+// ---------------- рельєф і гідрологія (залежать лише від seed) ----------------
+
+export function terrain(seed) {
+  const r = rng(seed);
+  const nBase = simplex(r);
+  const nWarp = simplex(r);
+  const nRidge = simplex(r);
+  const nMask = simplex(r);
+  const e = new Float32Array(N);
+  const sc = 1 / GH;
+  const cx = (GW * sc) / 2;
+
+  for (let y = 0; y < GH; y++) {
+    for (let x = 0; x < GW; x++) {
+      const u = x * sc;
+      const v = y * sc;
+      const wx = fbm(nWarp, u * 1.6 + 3.1, v * 1.6 + 7.7, 4);
+      const wy = fbm(nWarp, u * 1.6 + 11.3, v * 1.6 + 2.9, 4);
+      const uu = u + 0.22 * wx;
+      const vv = v + 0.22 * wy;
+      const base = fbm(nBase, uu * 2, vv * 2, 6);
+      const dx = (uu - cx) / 0.56;
+      const dy = (vv - 0.5) / 0.38;
+      const shape = 1 - (dx * dx + dy * dy);
+      let ridge = 1 - Math.abs(fbm(nRidge, uu * 3.4, vv * 3.4, 4) * 1.6);
+      ridge = ridge < 0 ? 0 : ridge * ridge * ridge;
+      const mm = smooth(-0.15, 0.4, fbm(nMask, uu * 1.5, vv * 1.5, 3));
+      const edge = Math.min(x, GW - 1 - x, y, GH - 1 - y) / (GH * 0.07);
+      const fade = edge < 1 ? (1 - edge) * 0.8 : 0;
+      e[y * GW + x] = 0.75 * shape + 0.4 * base + 0.45 * ridge * mm * clamp01(shape * 2) - fade;
+    }
+  }
+
+  const sorted = Float32Array.from(e).sort();
+  const sea = sorted[Math.floor(N * (1 - LAND_FRACTION))];
+
+  // Лишаємо один материк — найбільшу зв'язну сушу.
+  const comp = new Int32Array(N).fill(-1);
+  const queue = new Int32Array(N);
+  let best = -1;
+  let bestSize = 0;
+  let label = 0;
+  for (let i = 0; i < N; i++) {
+    if (e[i] <= sea || comp[i] >= 0) continue;
+    let qh = 0;
+    let qt = 0;
+    queue[qt++] = i;
+    comp[i] = label;
+    while (qh < qt) {
+      const c = queue[qh++];
+      const x = c % GW;
+      const y = (c / GW) | 0;
+      if (x > 0 && comp[c - 1] < 0 && e[c - 1] > sea) { comp[c - 1] = label; queue[qt++] = c - 1; }
+      if (x < GW - 1 && comp[c + 1] < 0 && e[c + 1] > sea) { comp[c + 1] = label; queue[qt++] = c + 1; }
+      if (y > 0 && comp[c - GW] < 0 && e[c - GW] > sea) { comp[c - GW] = label; queue[qt++] = c - GW; }
+      if (y < GH - 1 && comp[c + GW] < 0 && e[c + GW] > sea) { comp[c + GW] = label; queue[qt++] = c + GW; }
+    }
+    if (qt > bestSize) {
+      bestSize = qt;
+      best = label;
+    }
+    label++;
+  }
+  let maxE = sea;
+  let minE = sea;
+  for (let i = 0; i < N; i++) {
+    if (e[i] > sea && comp[i] !== best) e[i] = sea - 0.01;
+    if (e[i] > maxE) maxE = e[i];
+    if (e[i] < minE) minE = e[i];
+  }
+  const R = maxE - sea;
+
+  // Океан — вода, з'єднана з краєм мапи.
+  const ocean = new Uint8Array(N);
+  let qh = 0;
+  let qt = 0;
+  for (let x = 0; x < GW; x++) {
+    for (const y of [0, GH - 1]) {
+      const i = y * GW + x;
+      if (!ocean[i] && e[i] <= sea) { ocean[i] = 1; queue[qt++] = i; }
+    }
+  }
+  for (let y = 0; y < GH; y++) {
+    for (const x of [0, GW - 1]) {
+      const i = y * GW + x;
+      if (!ocean[i] && e[i] <= sea) { ocean[i] = 1; queue[qt++] = i; }
+    }
+  }
+  while (qh < qt) {
+    const c = queue[qh++];
+    const x = c % GW;
+    const y = (c / GW) | 0;
+    for (let k = 0; k < 8; k++) {
+      const nx = x + NB8X[k];
+      const ny = y + NB8Y[k];
+      if (nx < 0 || ny < 0 || nx >= GW || ny >= GH) continue;
+      const n = ny * GW + nx;
+      if (!ocean[n] && e[n] <= sea) { ocean[n] = 1; queue[qt++] = n; }
+    }
+  }
+
+  // Priority-flood: заповнені висоти, порядок зростання для накопичення стоку.
+  const filled = new Float64Array(N);
+  const done = new Uint8Array(N);
+  const heap = new Heap(N);
+  const eps = R * 1e-5;
+  for (let i = 0; i < N; i++) {
+    if (!ocean[i]) continue;
+    filled[i] = e[i];
+    done[i] = 1;
+    const x = i % GW;
+    const y = (i / GW) | 0;
+    for (let k = 0; k < 8; k++) {
+      const nx = x + NB8X[k];
+      const ny = y + NB8Y[k];
+      if (nx < 0 || ny < 0 || nx >= GW || ny >= GH) continue;
+      if (!ocean[ny * GW + nx]) { heap.push(e[i], i); break; }
+    }
+  }
+  const order = new Int32Array(N);
+  let on = 0;
+  while (heap.n > 0) {
+    const c = heap.pop();
+    if (!ocean[c]) order[on++] = c;
+    const x = c % GW;
+    const y = (c / GW) | 0;
+    for (let k = 0; k < 8; k++) {
+      const nx = x + NB8X[k];
+      const ny = y + NB8Y[k];
+      if (nx < 0 || ny < 0 || nx >= GW || ny >= GH) continue;
+      const n = ny * GW + nx;
+      if (done[n]) continue;
+      done[n] = 1;
+      filled[n] = Math.max(e[n], filled[c] + eps);
+      heap.push(filled[n], n);
+    }
+  }
+
+  const dir = new Int32Array(N).fill(-1);
+  for (let k = 0; k < on; k++) {
+    const i = order[k];
+    const x = i % GW;
+    const y = (i / GW) | 0;
+    let bi = -1;
+    let bv = filled[i];
+    for (let q = 0; q < 8; q++) {
+      const nx = x + NB8X[q];
+      const ny = y + NB8Y[q];
+      if (nx < 0 || ny < 0 || nx >= GW || ny >= GH) continue;
+      const n = ny * GW + nx;
+      const d = q === 0 || q === 2 || q === 5 || q === 7 ? 1.4142 : 1;
+      const v = filled[i] - (filled[i] - filled[n]) / d;
+      if (filled[n] < filled[i] && v < bv) { bv = v; bi = n; }
+    }
+    dir[i] = bi;
+  }
+
+  // Озера — западини, глибші за поріг і не надто дрібні.
+  const LT = R * 0.016;
+  const lake = new Uint8Array(N);
+  const lakeField = new Float32Array(N);
+  const seen = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    if (ocean[i]) continue;
+    lakeField[i] = filled[i] - e[i];
+  }
+  for (let i = 0; i < N; i++) {
+    if (ocean[i] || seen[i] || lakeField[i] <= LT) continue;
+    let h0 = 0;
+    let t0 = 0;
+    queue[t0++] = i;
+    seen[i] = 1;
+    while (h0 < t0) {
+      const c = queue[h0++];
+      const x = c % GW;
+      const y = (c / GW) | 0;
+      for (let k = 0; k < 8; k++) {
+        const nx = x + NB8X[k];
+        const ny = y + NB8Y[k];
+        if (nx < 0 || ny < 0 || nx >= GW || ny >= GH) continue;
+        const n = ny * GW + nx;
+        if (!seen[n] && !ocean[n] && lakeField[n] > LT) { seen[n] = 1; queue[t0++] = n; }
+      }
+    }
+    const keep = t0 >= 120;
+    for (let q = 0; q < t0; q++) {
+      if (keep) lake[queue[q]] = 1;
+      else lakeField[queue[q]] = 0;
+    }
+  }
+
+  return { seed, e, sea, R, minE, ocean, lake, lakeField, LT, order: order.subarray(0, on), dir };
+}
+
+// ---------------- біоми ----------------
+
+function assignBiomes(seed, T, shares) {
+  const r = rng((seed ^ 0x9e3779b9) >>> 0);
+  const nBlob = simplex(r);
+  const nT = simplex(r);
+  const nM = simplex(r);
+  const nW = simplex(r);
+  const NC = CW * CH;
+  const sx = new Float32Array(NC);
+  const sy = new Float32Array(NC);
+  for (let j = 0; j < CH; j++) {
+    for (let i = 0; i < CW; i++) {
+      const c = j * CW + i;
+      sx[c] = (i + 0.15 + 0.7 * r()) * CS;
+      sy[c] = (j + 0.15 + 0.7 * r()) * CS;
+    }
+  }
+
+  const nearest = (gx, gy) => {
+    const ci = Math.floor(gx / CS);
+    const cj = Math.floor(gy / CS);
+    let best = 0;
+    let bd = Infinity;
+    for (let dj = -1; dj <= 1; dj++) {
+      const j = cj + dj;
+      if (j < 0 || j >= CH) continue;
+      for (let di = -1; di <= 1; di++) {
+        const i = ci + di;
+        if (i < 0 || i >= CW) continue;
+        const c = j * CW + i;
+        const dx = sx[c] - gx;
+        const dy = sy[c] - gy;
+        const d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = c; }
+      }
+    }
+    return best;
+  };
+  // Координати повної роздільності → клітинка біому, з викривленими межами.
+  const cellAt = (px, py) => {
+    const gx = px / S;
+    const gy = py / S;
+    const wx = gx + 7 * nW(gx * 0.03, gy * 0.03) + 2.5 * nW(gx * 0.11 + 30, gy * 0.11);
+    const wy = gy + 7 * nW(gx * 0.03 + 60, gy * 0.03) + 2.5 * nW(gx * 0.11 + 90, gy * 0.11);
+    return nearest(wx, wy);
+  };
+
+  const land = (i) => !T.ocean[i] && !T.lake[i];
+  const weight = new Float64Array(NC);
+  let landTotal = 0;
+  for (let y = 0; y < GH; y++) {
+    for (let x = 0; x < GW; x++) {
+      const i = y * GW + x;
+      if (!land(i)) continue;
+      weight[nearest(x + 0.5, y + 0.5)]++;
+      landTotal++;
+    }
+  }
+
+  const active = [];
+  let sum = 0;
+  BIOMES.forEach((b, bi) => {
+    const v = Math.max(0, Number(shares[b.id]) || 0);
+    if (v > 0) { active.push({ bi, b, share: v }); sum += v; }
+  });
+  if (!active.length) {
+    active.push({ bi: 0, b: BIOMES[0], share: 1 });
+    sum = 1;
+  }
+  const K = active.length;
+  const target = active.map((a) => (a.share / sum) * landTotal);
+
+  const aff = new Float32Array(NC * K);
+  const landCells = [];
+  for (let c = 0; c < NC; c++) {
+    if (weight[c] <= 0) continue;
+    landCells.push(c);
+    const gx = Math.min(GW - 1, Math.max(0, Math.round(sx[c])));
+    const gy = Math.min(GH - 1, Math.max(0, Math.round(sy[c])));
+    const h = Math.max(0, (T.e[gy * GW + gx] - T.sea) / T.R);
+    const u = sx[c] / GH;
+    const v = sy[c] / GH;
+    const t = 0.05 + 0.9 * v + 0.22 * fbm(nT, u * 2, v * 2, 3) - 0.6 * h;
+    const m = 0.5 + 0.8 * fbm(nM, u * 1.8 + 5, v * 1.8, 4);
+    for (let k = 0; k < K; k++) {
+      const { b, bi } = active[k];
+      let a = 0;
+      if (b.t != null) a -= 5 * (t - b.t) * (t - b.t);
+      if (b.m != null) a -= 5 * (m - b.m) * (m - b.m);
+      if (b.hw) a += b.hw * (h - 0.25) * 2.5;
+      a += 0.9 * fbm(nBlob, u * 2.6 + bi * 17.3, v * 2.6 + bi * 5.1, 3);
+      aff[c * K + k] = a;
+    }
+  }
+
+  // Ціни біомів: клітинка бере argmax(спорідненість − ціна); ціни тягнуть частки до цілі.
+  const price = new Float64Array(K);
+  const pick = new Int32Array(NC).fill(-1);
+  const counts = new Float64Array(K);
+  const ITER = 600;
+  for (let it = 0; it < ITER; it++) {
+    counts.fill(0);
+    for (const c of landCells) {
+      let bk = 0;
+      let bv = -Infinity;
+      for (let k = 0; k < K; k++) {
+        const v = aff[c * K + k] - price[k];
+        if (v > bv) { bv = v; bk = k; }
+      }
+      pick[c] = bk;
+      counts[bk] += weight[c];
+    }
+    const lr = 3 * (1 - it / ITER) + 0.05;
+    for (let k = 0; k < K; k++) price[k] += (lr * (counts[k] - target[k])) / landTotal;
+  }
+
+  // Морські клітинки — біом найближчої суходільної (для берегових пікселів).
+  const q = [];
+  for (const c of landCells) q.push(c);
+  for (let h = 0; h < q.length; h++) {
+    const c = q[h];
+    const i = c % CW;
+    const j = (c / CW) | 0;
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const ni = i + di;
+      const nj = j + dj;
+      if (ni < 0 || nj < 0 || ni >= CW || nj >= CH) continue;
+      const n = nj * CW + ni;
+      if (pick[n] < 0) { pick[n] = pick[c]; q.push(n); }
+    }
+  }
+  const cellBiome = new Int32Array(NC);
+  for (let c = 0; c < NC; c++) cellBiome[c] = active[Math.max(0, pick[c])].bi;
+
+  const actual = {};
+  active.forEach((a, k) => { actual[a.b.id] = landTotal ? (counts[k] / landTotal) * 100 : 0; });
+
+  return { biomeAt: (px, py) => cellBiome[cellAt(px, py)], actual };
+}
+
+// ---------------- річки ----------------
+
+function rivers(T, biomeAt, wiggle) {
+  const acc = new Float32Array(N);
+  let landCount = 0;
+  for (let k = 0; k < T.order.length; k++) {
+    const i = T.order[k];
+    const x = i % GW;
+    const y = (i / GW) | 0;
+    acc[i] = BIOMES[biomeAt(x * S + 1, y * S + 1)].rain;
+    if (!T.lake[i]) landCount++;
+  }
+  for (let k = T.order.length - 1; k >= 0; k--) {
+    const i = T.order[k];
+    const d = T.dir[i];
+    if (d >= 0) acc[d] += acc[i];
+  }
+  const thr = Math.max(60, landCount * 0.0018);
+  const visited = new Uint8Array(N);
+  const out = [];
+  for (let k = T.order.length - 1; k >= 0; k--) {
+    const i = T.order[k];
+    if (acc[i] < thr || visited[i] || T.lake[i]) continue;
+    const path = [i];
+    visited[i] = 1;
+    let j = T.dir[i];
+    while (j >= 0) {
+      path.push(j);
+      if (T.ocean[j] || T.lake[j] || visited[j]) break;
+      visited[j] = 1;
+      j = T.dir[j];
+    }
+    if (path.length < 5) continue;
+    let pts = path.map((c, n) => {
+      const x = (c % GW) * S + 1;
+      const y = ((c / GW) | 0) * S + 1;
+      // Зсув у просторі однаковий для всіх річок — злиття не розходяться; кінці на місці.
+      const k = n === 0 || n === path.length - 1 ? 0 : 2.2;
+      return [x + k * wiggle(x * 0.035, y * 0.035), y + k * wiggle(x * 0.035 + 50, y * 0.035), acc[c]];
+    });
+    for (let s = 0; s < 2; s++) {
+      const nx = [pts[0]];
+      for (let p = 0; p < pts.length - 1; p++) {
+        const a = pts[p];
+        const b = pts[p + 1];
+        nx.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25, a[2]]);
+        nx.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75, b[2]]);
+      }
+      nx.push(pts[pts.length - 1]);
+      pts = nx;
+    }
+    const xs = new Float32Array(pts.length);
+    const ys = new Float32Array(pts.length);
+    const ws = new Float32Array(pts.length);
+    pts.forEach((p, n) => {
+      xs[n] = p[0];
+      ys[n] = p[1];
+      ws[n] = Math.min(4.5, 1 + 1.1 * Math.log2(p[2] / thr + 1));
+    });
+    out.push({ x: xs, y: ys, w: ws });
+  }
+  return out;
+}
+
+// ---------------- растр ----------------
+
+function mix(a, b, t) {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+function rampFor(pal, b) {
+  const c = pal.biomes[b.id];
+  const out = [];
+  for (let k = 0; k <= 5; k++) out.push(k === 0 ? c.lo : mix(c.mid, c.hi, (k - 1) / 4));
+  for (let k = 0; k < 5; k++) out.push(b.ownPeaks && c.peak ? mix(c.hi, c.peak, (k + 1) / 5) : pal.mtn[k]);
+  return out;
+}
+
+export function render(T, biomes, pal) {
+  const ramps = BIOMES.map((b) => rampFor(pal, b));
+  const inks = BIOMES.map((b) => pal.biomes[b.id].ink);
+  const crackNoise = simplex(rng((T.seed + 5) >>> 0));
+  const px = new Uint8ClampedArray(W * H * 4);
+  const cls = new Uint8Array(W * H); // 0 суша, 1 океан, 2 озеро
+  const { e, sea, R, minE, ocean, lake, lakeField, LT } = T;
+  const deep = sea - minE;
+
+  for (let y = 0; y < H; y++) {
+    let gy = (y + 0.5) / S - 0.5;
+    if (gy < 0) gy = 0;
+    if (gy > GH - 1.001) gy = GH - 1.001;
+    const y0 = gy | 0;
+    const fy = gy - y0;
+    for (let x = 0; x < W; x++) {
+      let gx = (x + 0.5) / S - 0.5;
+      if (gx < 0) gx = 0;
+      if (gx > GW - 1.001) gx = GW - 1.001;
+      const x0 = gx | 0;
+      const fx = gx - x0;
+      const i00 = y0 * GW + x0;
+      const i10 = i00 + 1;
+      const i01 = i00 + GW;
+      const i11 = i01 + 1;
+      const w00 = (1 - fx) * (1 - fy);
+      const w10 = fx * (1 - fy);
+      const w01 = (1 - fx) * fy;
+      const w11 = fx * fy;
+      const ev = e[i00] * w00 + e[i10] * w10 + e[i01] * w01 + e[i11] * w11;
+      const o = (y * W + x) * 4;
+      const p = y * W + x;
+      let col;
+      if (ev <= sea) {
+        const near = fx < 0.5 ? (fy < 0.5 ? i00 : i01) : fy < 0.5 ? i10 : i11;
+        if (ocean[near]) {
+          cls[p] = 1;
+          col = (sea - ev) / deep < 0.16 ? pal.seaShallow : pal.seaDeep;
+        } else {
+          cls[p] = 2;
+          col = pal.lake;
+        }
+      } else {
+        const lf = lakeField[i00] * w00 + lakeField[i10] * w10 + lakeField[i01] * w01 + lakeField[i11] * w11;
+        if (lf > LT && (lake[i00] | lake[i10] | lake[i01] | lake[i11])) {
+          cls[p] = 2;
+          col = pal.lake;
+        } else {
+          const h = (ev - sea) / R;
+          let band = 0;
+          while (band < BANDS.length && h > BANDS[band]) band++;
+          const bi = biomes.biomeAt(x, y);
+          col = ramps[bi][band];
+          const b = BIOMES[bi];
+          if (b.pattern && (!b.veg || band <= VEG_MAX_BAND)) {
+            const cov = patternCov(b.pattern, x, y, crackNoise);
+            if (cov > 0) col = mix(col, inks[bi], cov * 0.85);
+          }
+        }
+      }
+      px[o] = col[0];
+      px[o + 1] = col[1];
+      px[o + 2] = col[2];
+      px[o + 3] = 255;
+    }
+  }
+
+  // Лінія берега: водний піксель поруч із сушею.
+  for (let y = 1; y < H - 1; y++) {
+    for (let x = 1; x < W - 1; x++) {
+      const p = y * W + x;
+      if (cls[p] === 0) continue;
+      if (!cls[p - 1] || !cls[p + 1] || !cls[p - W] || !cls[p + W] || !cls[p - W - 1] || !cls[p - W + 1] || !cls[p + W - 1] || !cls[p + W + 1]) {
+        const o = p * 4;
+        px[o] = pal.coast[0];
+        px[o + 1] = pal.coast[1];
+        px[o + 2] = pal.coast[2];
+      }
+    }
+  }
+  return px;
+}
+
+export function generate(T, shares, pal) {
+  const biomes = assignBiomes(T.seed, T, shares);
+  const riv = rivers(T, biomes.biomeAt, simplex(rng((T.seed + 9) >>> 0)));
+  const pixels = render(T, biomes, pal);
+  return { pixels, rivers: riv, actual: biomes.actual };
+}
