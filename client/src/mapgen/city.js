@@ -643,7 +643,42 @@ export function generateCity(opts) {
     }
   }
 
-  return { W, H, type: o.type, cx, cy, R, elev, wet, dens, river, roads, bridges, buildings, parks, trees, wall, gates, ports, pads, plaza: { ...plaza, r: plazaR } };
+  // Центр. Старе місто: неправильна площа з храмом-хрестом (неф і трансепт).
+  // Сучасне: без площі — кілька висоток, повернутих за полем напрямків.
+  const ca = angAt(plaza.x, plaza.y);
+  const cu = [Math.cos(ca), Math.sin(ca)];
+  const cv = [-cu[1], cu[0]];
+  const at = (s, t) => [plaza.x + cu[0] * s + cv[0] * t, plaza.y + cu[1] * s + cv[1] * t];
+  let plazaPoly = null;
+  if (o.type === 'old') {
+    plazaPoly = [];
+    for (let k = 0; k < 9; k++) {
+      const a = (k / 9) * Math.PI * 2 + ca;
+      const rr = plazaR * (0.9 + r() * 0.25);
+      plazaPoly.push([plaza.x + Math.cos(a) * rr, plaza.y + Math.sin(a) * rr]);
+    }
+    const L = plazaR * 0.62;
+    const nw = plazaR * 0.17;
+    const tr = L * 0.3;
+    const tw = plazaR * 0.42;
+    const tp = [[-L, -nw], [tr - nw, -nw], [tr - nw, -tw], [tr + nw, -tw], [tr + nw, -nw], [L * 0.75, -nw], [L * 0.75, nw], [tr + nw, nw], [tr + nw, tw], [tr - nw, tw], [tr - nw, nw], [-L, nw]];
+    buildings.push({ p: tp.map(([s, t]) => at(s, t)), age: 0, big: true, tall: false });
+  } else {
+    const n = 2 + (r() < 0.5 ? 1 : 0);
+    const cell = (plazaR * 1.7) / n;
+    for (let a = 0; a < n; a++) {
+      for (let b = 0; b < 2; b++) {
+        if (r() < 0.15) continue;
+        const s0 = -plazaR * 0.85 + a * cell + cell * 0.12;
+        const t0 = -plazaR * 0.8 + b * plazaR * 0.85 + plazaR * 0.08;
+        const sw = cell * (0.6 + r() * 0.2);
+        const th = plazaR * (0.55 + r() * 0.15);
+        buildings.push({ p: [at(s0, t0), at(s0 + sw, t0), at(s0 + sw, t0 + th), at(s0, t0 + th)], age: 0, big: false, tall: true });
+      }
+    }
+  }
+
+  return { W, H, type: o.type, cx, cy, R, elev, wet, dens, river, roads, bridges, buildings, parks, trees, wall, gates, ports, pads, plaza: { ...plaza, r: plazaR, poly: plazaPoly } };
 }
 
 function segCross(a, b, c, d) {
@@ -821,10 +856,10 @@ export function drawCity(ctx, c, pal) {
   }
 
   // Площа.
-  if (pal.plaza) {
+  if (pal.plaza && c.plaza.poly) {
     ctx.fillStyle = pal.plaza;
     ctx.beginPath();
-    ctx.arc(c.plaza.x, c.plaza.y, c.plaza.r, 0, Math.PI * 2);
+    polyPath(ctx, c.plaza.poly);
     ctx.fill();
   }
 
@@ -896,13 +931,6 @@ export function drawCity(ctx, c, pal) {
     fillB((b) => b.big && !b.tall, pal.building2 || pal.building);
     fillB((b) => b.tall, pal.tall || pal.building);
     ctx.shadowBlur = 0;
-  }
-
-  // Головна будівля на площі.
-  if (pal.landmark) {
-    const s = c.plaza.r * 0.45;
-    ctx.fillStyle = pal.landmark;
-    ctx.fillRect(c.plaza.x - s, c.plaza.y - s, s * 2, s * 2);
   }
 
   if (c.ports.length) {

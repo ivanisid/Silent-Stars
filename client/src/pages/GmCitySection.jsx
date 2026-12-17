@@ -55,7 +55,7 @@ function loadDraft() {
 const PAL_KEYS = [
   'land', 'water', 'waterDeep', 'relief', 'cityGrid', 'park', 'tree', 'plaza', 'port', 'casing', 'street', 'streetScale',
   'bank', 'main', 'mainScale', 'mainDash', 'ages', 'buildingEdge', 'buildingGlow', 'building', 'building2', 'tall',
-  'landmark', 'accent', 'wall', 'coast', 'coastWidth', 'glow', 'grid', 'hud',
+  'accent', 'wall', 'coast', 'coastWidth', 'glow', 'grid', 'hud',
 ];
 const cssName = (k) => `--city-${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
 const palettes = new Map();
@@ -87,7 +87,6 @@ const COLOR_KEYS = [
   { k: 'building2', label: 'ВЕЛИКІ БУДІВЛІ' },
   { k: 'tall', label: 'ВИСОТКИ' },
   { k: 'buildingEdge', label: 'КОНТУРИ БУДІВЕЛЬ' },
-  { k: 'landmark', label: 'ГОЛОВНА БУДІВЛЯ' },
   { k: 'plaza', label: 'ПЛОЩА' },
   { k: 'park', label: 'ПАРКИ' },
   { k: 'wall', label: 'МУРИ' },
