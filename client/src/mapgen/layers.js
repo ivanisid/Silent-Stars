@@ -417,3 +417,103 @@ export function drawBrush(ctx, x, y, r, color) {
   ctx.stroke();
   ctx.restore();
 }
+
+// ---------------- назви фракцій ----------------
+
+// Точка для назви — найглибша клітинка території на суші (найдальша від її краю, полюс
+// недосяжності): у підковоподібній території центр мас може випасти за межі або у воду.
+// Кеш за версією растра: під час руху миші не перераховуємо.
+let centersCache = { key: null, list: [] };
+
+export function factionCenters(terr, factions, land, version) {
+  const key = `${version}|${factions.map((f) => f.id).join(',')}`;
+  if (centersCache.key === key && centersCache.land === land?.data) return centersCache.list;
+  const list = [];
+  const INF = 1e9;
+  const d = new Float32Array(TW * TH);
+  for (const f of factions) {
+    let any = false;
+    for (let j = 0; j < TH; j++) {
+      for (let i = 0; i < TW; i++) {
+        const k = j * TW + i;
+        let inside = terr[k] === f.id;
+        if (inside && land) {
+          const gx = Math.min(land.GW - 1, Math.floor(((i + 0.5) * TR * land.GW) / W));
+          const gy = Math.min(land.GH - 1, Math.floor(((j + 0.5) * TR * land.GH) / H));
+          inside = land.data[gy * land.GW + gx] === 1;
+        }
+        d[k] = inside ? INF : 0;
+        if (inside) any = true;
+      }
+    }
+    if (!any) continue;
+    // Фаскова відстань 3-4 у два проходи.
+    for (let j = 0; j < TH; j++) {
+      for (let i = 0; i < TW; i++) {
+        const k = j * TW + i;
+        if (d[k] === 0) continue;
+        let v = d[k];
+        if (i > 0) v = Math.min(v, d[k - 1] + 3);
+        if (j > 0) {
+          v = Math.min(v, d[k - TW] + 3);
+          if (i > 0) v = Math.min(v, d[k - TW - 1] + 4);
+          if (i < TW - 1) v = Math.min(v, d[k - TW + 1] + 4);
+        } else v = Math.min(v, 3);
+        if (i === 0) v = Math.min(v, 3);
+        d[k] = v;
+      }
+    }
+    let best = -1;
+    let bv = 0;
+    for (let j = TH - 1; j >= 0; j--) {
+      for (let i = TW - 1; i >= 0; i--) {
+        const k = j * TW + i;
+        if (d[k] === 0) continue;
+        let v = d[k];
+        if (i < TW - 1) v = Math.min(v, d[k + 1] + 3);
+        else v = Math.min(v, 3);
+        if (j < TH - 1) {
+          v = Math.min(v, d[k + TW] + 3);
+          if (i < TW - 1) v = Math.min(v, d[k + TW + 1] + 4);
+          if (i > 0) v = Math.min(v, d[k + TW - 1] + 4);
+        } else v = Math.min(v, 3);
+        d[k] = v;
+        if (v > bv) { bv = v; best = k; }
+      }
+    }
+    if (best < 0) continue;
+    list.push({ id: f.id, x: ((best % TW) + 0.5) * TR, y: (Math.floor(best / TW) + 0.5) * TR, r: (bv / 3) * TR });
+  }
+  centersCache = { key, land: land?.data, list };
+  return list;
+}
+
+// Назва фракції в найглибшій точці території; розмір — від «товщини» території.
+export function drawFactionNames(ctx, factions, centers, halo) {
+  const byId = new Map(factions.map((f) => [f.id, f]));
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  for (const c of centers) {
+    const f = byId.get(c.id);
+    const name = (f?.name || '').trim();
+    if (!name) continue;
+    let size = Math.max(16, Math.min(44, c.r * 0.5));
+    ctx.font = `700 ${size}px ${CAPS}`;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${Math.round(size * 0.18)}px`;
+    const w = ctx.measureText(name).width;
+    const room = Math.max(c.r * 3.2, 120);
+    if (w > room) {
+      size = Math.max(12, (size * room) / w);
+      ctx.font = `700 ${size}px ${CAPS}`;
+      if ('letterSpacing' in ctx) ctx.letterSpacing = `${Math.round(size * 0.18)}px`;
+    }
+    ctx.strokeStyle = halo;
+    ctx.lineWidth = Math.max(3, size * 0.16);
+    ctx.strokeText(name, c.x, c.y);
+    ctx.fillStyle = f.color;
+    ctx.fillText(name, c.x, c.y);
+  }
+  ctx.restore();
+}

@@ -1974,6 +1974,18 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
   --map-b-paracausal-lo: #d6badf; --map-b-paracausal-mid: #c5a3d2; --map-b-paracausal-hi: #ecddf1; --map-b-paracausal-ink: #73388a;
 }
 
+.ss-mapgen-wrap { display: flex; flex-direction: column; gap: 12px; }
+.ss-mapbar { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--panel-border); }
+.ss-mapbar .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ss-mapbar .lbl { font-size: 11px; letter-spacing: 1px; color: var(--text-dim); }
+.ss-mapbar .row .ss-input { flex: 1 1 240px; min-width: 0; }
+.ss-maplist { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.ss-maplist .card { display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--panel-sunken); border: 1px solid var(--panel-border); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.ss-maplist .card:hover { border-color: var(--accent-dim); }
+.ss-maplist .card.on { border-color: var(--accent); }
+.ss-maplist img, .ss-maplist .ph { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--panel-inset); }
+.ss-maplist .t { font-size: 12px; color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-maplist .d { font-size: 10px; color: var(--text-dimmer); }
 .ss-mapgen { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 16px; align-items: start; }
 .ss-mapgen-seed { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
 .ss-mapgen-seed .lbl { font-size: 11px; letter-spacing: 1px; color: var(--text-dim); }
@@ -2021,6 +2033,8 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 .ss-mapgen-view canvas.tool { cursor: crosshair; touch-action: none; }
 .ss-biome-group:last-child { padding-bottom: 10px; }
 .ss-mapgen > .ss-panel:last-child { position: sticky; top: 16px; }
+.ss-mapgen-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 10px 0; }
+.ss-mapgen-tools .btn { margin-left: auto; }
 .ss-mapgen-view { padding: 10px; }
 .ss-mapgen-view canvas { display: block; width: 100%; height: auto; transition: opacity 0.15s; }
 .ss-mapgen-view.busy canvas { opacity: 0.6; }

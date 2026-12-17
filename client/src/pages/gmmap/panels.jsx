@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { SyncBadge } from '../../components/kit.jsx';
 import { BIOMES, PATTERNS, patternCov } from '../../mapgen/biomes.js';
 import { LABEL_KINDS } from '../../mapgen/layers.js';
 import { rng, simplex } from '../../mapgen/noise.js';
@@ -222,7 +223,14 @@ export function FactionsPanel({ factions, active, setActive, tool, setTool, brus
         {factions.map((f) => (
           <div key={f.id} className={`ss-faction${active === f.id && tool === 'brush' ? ' on' : ''}`}>
             <input type="color" value={f.color} onChange={(e) => api.update(f.id, { color: e.target.value })} aria-label={f.name} />
-            <input className="ss-input sm" value={f.name} onFocus={() => { setActive(f.id); setTool('brush'); }} onChange={(e) => api.update(f.id, { name: e.target.value })} />
+            <input
+              className="ss-input sm"
+              value={f.name}
+              autoFocus={!f.name && f.id === active}
+              onFocus={() => { setActive(f.id); setTool('brush'); }}
+              onChange={(e) => api.update(f.id, { name: e.target.value })}
+              aria-label="НАЗВА"
+            />
             <div className="acts">
               <button type="button" className={active === f.id && tool === 'brush' ? 'btn' : 'btn-ghost'} onClick={() => { setActive(f.id); setTool('brush'); }}>МАЛЮВАТИ</button>
               <button type="button" className="btn-danger" onClick={() => api.remove(f)}>ВИДАЛИТИ</button>
@@ -294,5 +302,42 @@ export function LabelsPanel({ labels, kind, setKind, selected, setSelected, api 
         ))}
       </div>
     </>
+  );
+}
+
+// ---------------- збережені мапи ----------------
+
+const pad = (n) => String(n).padStart(2, '0');
+function when(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function MapsBar({ title, setTitle, mapId, saving, savedAt, onSave, onNew, onDelete, maps, listOpen, setListOpen, onOpen }) {
+  return (
+    <div className="ss-mapbar">
+      <div className="row">
+        <span className="lbl">МАПА</span>
+        <input className="ss-input" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="НАЗВА МАПИ" />
+        {mapId ? <SyncBadge saving={saving} at={savedAt} /> : <button type="button" className="btn" onClick={onSave} disabled={saving}>ЗБЕРЕГТИ</button>}
+        <button type="button" className={listOpen ? 'btn' : 'btn-ghost'} onClick={() => setListOpen(!listOpen)} aria-expanded={listOpen}>
+          ЗБЕРЕЖЕНІ · {maps.length}
+        </button>
+        <button type="button" className="btn-ghost" onClick={onNew}>НОВА</button>
+        {mapId && <button type="button" className="btn-danger" onClick={onDelete}>ВИДАЛИТИ</button>}
+      </div>
+      {listOpen && (
+        <div className="ss-maplist">
+          {maps.map((m) => (
+            <button key={m.id} type="button" className={`card${m.id === mapId ? ' on' : ''}`} onClick={() => onOpen(m.id)}>
+              {m.preview ? <img src={m.preview} alt="" /> : <span className="ph" />}
+              <span className="t">{m.title}</span>
+              <span className="d num">{when(m.updatedAt)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

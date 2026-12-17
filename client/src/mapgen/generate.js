@@ -11,6 +11,11 @@
 import { VEG_PATTERNS, patternCov } from './biomes.js';
 import { fbm, rng, simplex } from './noise.js';
 
+// Версія генератора, з якою збережено мапу (data.gen). Якщо алгоритм рельєфу зміниться,
+// старі мапи з тим самим seed виглядатимуть інакше — тоді версію треба підняти й зберегти
+// старий алгоритм для мап із попередньою версією.
+export const GEN_VERSION = 1;
+
 export const W = 1600;
 export const H = 1200;
 const S = 2;
