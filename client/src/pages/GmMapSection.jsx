@@ -189,6 +189,29 @@ function legendItems(L, want, actual) {
   return out;
 }
 
+// Пресет налаштувань: усе, що задає вигляд і генерацію, без seed і ручних правок.
+const PRESET_KEYS = ['shape', 'look', 'shares', 'styles', 'custom', 'water', 'decor', 'dry'];
+function presetOf(st) {
+  const out = { kind: 'preset' };
+  for (const k of PRESET_KEYS) out[k] = st[k];
+  return JSON.parse(JSON.stringify(out));
+}
+// Власні біоми, якими вже домальовано мапу, лишаються, навіть якщо їх немає в пресеті.
+function withPreset(st, p) {
+  const next = { ...st };
+  const base = blankState();
+  for (const k of PRESET_KEYS) next[k] = p[k] != null ? JSON.parse(JSON.stringify(p[k])) : base[k];
+  next.decor = { ...DECOR, ...next.decor };
+  if (!LOOKS.some((l) => l.id === next.look)) next.look = 'standard';
+  const have = new Set(next.custom.map((c) => c.id));
+  for (const c of st.custom) {
+    if (have.has(c.id) || !st.paintIds.includes(c.id)) continue;
+    next.custom = [...next.custom, c];
+    if (st.styles[c.id]) next.styles = { ...next.styles, [c.id]: st.styles[c.id] };
+  }
+  return next;
+}
+
 function blankState() {
   return {
     seed: Math.floor(Math.random() * 1e9),
@@ -340,6 +363,9 @@ export default function GmMapSection() {
   const [fontTick, setFontTick] = useState(0);
   const [maps, setMaps] = useState([]);
   const [listOpen, setListOpen] = useState(false);
+  const [presets, setPresets] = useState([]);
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [presetName, setPresetName] = useState('');
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState(null);
   const [error, setError] = useState('');
@@ -794,6 +820,59 @@ export default function GmMapSection() {
   useEffect(() => {
     refreshList();
   }, [refreshList]);
+
+  const refreshPresets = useCallback(async () => {
+    try {
+      setPresets(await api.listGmMaps('preset'));
+    } catch (err) {
+      setError(err.message);
+    }
+  }, []);
+  useEffect(() => {
+    refreshPresets();
+  }, [refreshPresets]);
+
+  const savePreset = async () => {
+    const title = presetName.trim();
+    if (!title) {
+      setError('Вкажіть назву пресету.');
+      return;
+    }
+    const same = presets.find((p) => p.title.trim().toLowerCase() === title.toLowerCase());
+    if (same) {
+      const ok = await ask({ title: 'ПЕРЕЗАПИСАТИ ПРЕСЕТ', question: `Пресет «${same.title}» уже є. Перезаписати його?`, tone: 'danger', yesLabel: 'ПЕРЕЗАПИСАТИ' });
+      if (!ok) return;
+    }
+    try {
+      await api.saveGmMap({ id: same?.id ?? null, title, data: presetOf(live.current.state), preview: makePreview() });
+      setError('');
+      setPresetName('');
+      refreshPresets();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const applyPreset = async (id) => {
+    try {
+      const p = await api.getGmMap(id);
+      setState((s) => withPreset(s, p.data));
+      setError('');
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const deletePreset = async (p) => {
+    const ok = await ask({ title: 'ВИДАЛИТИ ПРЕСЕТ', question: `Видалити пресет «${p.title}» для всіх ГМів?`, tone: 'danger', yesLabel: 'ВИДАЛИТИ' });
+    if (!ok) return;
+    try {
+      await api.deleteGmMap(p.id);
+      refreshPresets();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
 
   const saveNow = useCallback(async () => {
     if (savingRef.current) return null;
@@ -1556,8 +1635,16 @@ export default function GmMapSection() {
         onDelete={deleteMap}
         maps={maps}
         listOpen={listOpen}
-        setListOpen={setListOpen}
+        setListOpen={(v) => { setListOpen(v); if (v) setPresetsOpen(false); }}
         onOpen={openMap}
+        presets={presets}
+        presetsOpen={presetsOpen}
+        setPresetsOpen={(v) => { setPresetsOpen(v); if (v) setListOpen(false); }}
+        presetName={presetName}
+        setPresetName={setPresetName}
+        onSavePreset={savePreset}
+        onApplyPreset={applyPreset}
+        onDeletePreset={deletePreset}
       />
       {error && <Msg kind="err">{error}</Msg>}
       <div className="ss-mapgen">

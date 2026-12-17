@@ -687,7 +687,10 @@ function when(iso) {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function MapsBar({ title, setTitle, mapId, saving, savedAt, onSave, onNew, onDelete, maps, listOpen, setListOpen, onOpen }) {
+export function MapsBar({
+  title, setTitle, mapId, saving, savedAt, onSave, onNew, onDelete, maps, listOpen, setListOpen, onOpen,
+  presets, presetsOpen, setPresetsOpen, presetName, setPresetName, onSavePreset, onApplyPreset, onDeletePreset,
+}) {
   return (
     <div className="ss-mapbar">
       <div className="row">
@@ -696,6 +699,9 @@ export function MapsBar({ title, setTitle, mapId, saving, savedAt, onSave, onNew
         {mapId ? <SyncBadge saving={saving} at={savedAt} /> : <button type="button" className="btn" onClick={onSave} disabled={saving}>ЗБЕРЕГТИ</button>}
         <button type="button" className={listOpen ? 'btn' : 'btn-ghost'} onClick={() => setListOpen(!listOpen)} aria-expanded={listOpen}>
           ЗБЕРЕЖЕНІ · {maps.length}
+        </button>
+        <button type="button" className={presetsOpen ? 'btn' : 'btn-ghost'} onClick={() => setPresetsOpen(!presetsOpen)} aria-expanded={presetsOpen}>
+          ПРЕСЕТИ · {presets.length}
         </button>
         <button type="button" className="btn-ghost" onClick={onNew}>НОВА</button>
         {mapId && <button type="button" className="btn-danger" onClick={onDelete}>ВИДАЛИТИ</button>}
@@ -710,6 +716,27 @@ export function MapsBar({ title, setTitle, mapId, saving, savedAt, onSave, onNew
             </button>
           ))}
         </div>
+      )}
+      {presetsOpen && (
+        <>
+          <form className="row" onSubmit={(e) => { e.preventDefault(); onSavePreset(); }}>
+            <span className="lbl">ПРЕСЕТ</span>
+            <input className="ss-input" value={presetName} onChange={(e) => setPresetName(e.target.value)} aria-label="НАЗВА ПРЕСЕТУ" />
+            <button type="submit" className="btn">ЗБЕРЕГТИ ПРЕСЕТ</button>
+          </form>
+          <div className="ss-maplist">
+            {presets.map((p) => (
+              <div key={p.id} className="card preset">
+                <button type="button" className="open" onClick={() => onApplyPreset(p.id)}>
+                  {p.preview ? <img src={p.preview} alt="" /> : <span className="ph" />}
+                  <span className="t">{p.title}</span>
+                  <span className="d num">{when(p.updatedAt)}</span>
+                </button>
+                <button type="button" className="btn-danger sm" onClick={() => onDeletePreset(p)}>ВИДАЛИТИ</button>
+              </div>
+            ))}
+          </div>
+        </>
       )}
     </div>
   );
