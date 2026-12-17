@@ -744,8 +744,11 @@ export const api = {
   },
 
   // Мапи континентів (ГМ-панель → МАПИ), таблиця gm_maps: дані для редагування + прев'ю.
-  listGmMaps: async () => {
-    const { data, error } = await supabase.from('gm_maps').select('id, title, preview, updated_at').order('updated_at', { ascending: false });
+  // kind: null — мапи континентів (без data.kind), 'sector' — мапи секторів (ЗОРЯНІ МАПИ).
+  listGmMaps: async (kind = null) => {
+    let q = supabase.from('gm_maps').select('id, title, preview, updated_at');
+    q = kind ? q.eq('data->>kind', kind) : q.is('data->>kind', null);
+    const { data, error } = await q.order('updated_at', { ascending: false });
     if (error) throw new Error(error.message);
     return (data || []).map((m) => ({ id: m.id, title: m.title, preview: m.preview, updatedAt: m.updated_at }));
   },

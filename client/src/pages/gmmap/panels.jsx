@@ -116,7 +116,7 @@ function BiomeEditor({ biome, style, overridden, onStyle, onRename, onBase, onRe
   );
 }
 
-function BiomeRow({ marks, biome, style, value, open, onToggle, onShare, editor }) {
+function BiomeRow({ marks, biome, style, value, pct, open, onToggle, onShare, editor }) {
   return (
     <>
       <div className={`ss-biome${value > 0 ? ' on' : ''}${open ? ' open' : ''}`}>
@@ -126,6 +126,7 @@ function BiomeRow({ marks, biome, style, value, open, onToggle, onShare, editor 
         </button>
         <input type="range" min={0} max={100} step={1} value={value} onChange={(e) => onShare(biome.id, e.target.value)} aria-label={biome.label} />
         <input className="ss-input sm num" type="number" min={0} max={100} value={value} onChange={(e) => onShare(biome.id, e.target.value)} aria-label={biome.label} />
+        <span className="pct">{pct} %</span>
       </div>
       {open && editor}
     </>
@@ -144,16 +145,40 @@ function worldOf(shares) {
 
 export function BiomesPanel({
   seedText, setSeedText, applySeed, newSeed, shape, setShape, marks, biomes, styleOf, overridden, shares, setShare, api,
-  setWorld, reshuffle, bioTool, setBioTool, bioBrush, setBioBrush, brush, setBrush, clearPaint, hasPaint,
+  setWorld, reshuffle, bioTool, setBioTool, bioBrush, setBioBrush, brush, setBrush, clearPaint, hasPaint, paintIds,
+  bioErase, setBioErase,
 }) {
   const [open, setOpen] = useState(null);
+  // У списку — лише біоми на мапі (частка > 0 або домальовані пензлем); біом, якому щойно
+  // зменшили частку до 0, лишається до наступного відкриття вкладки, щоб рядок не зникав під рукою.
+  const [keep, setKeep] = useState(() => new Set());
+  const touch = (id) => setKeep((k) => (k.has(id) ? k : new Set(k).add(id)));
+  const weightSum = Object.values(shares).reduce((t, v) => t + Math.max(0, Number(v) || 0), 0);
+  const pctOf = (id) => (weightSum > 0 ? Math.round((Math.max(0, Number(shares[id]) || 0) * 100) / weightSum) : 0);
+  const shown = (b) => (shares[b.id] || 0) > 0 || paintIds.includes(b.id) || keep.has(b.id) || open === b.id;
+  const onShare = (id, v) => {
+    touch(id);
+    setShare(id, v);
+  };
+  const ADD_SHARE = 10;
+  const add = (id) => {
+    if (!id) return;
+    touch(id);
+    setShare(id, ADD_SHARE);
+  };
   const groups = [
     { key: 'real', title: 'ПРИРОДНІ' },
     { key: 'lore', title: 'ЛОР' },
     { key: 'space', title: 'БЕЗПОВІТРЯНІ' },
     { key: 'custom', title: 'ВЛАСНІ' },
   ];
-  const create = () => setOpen(api.duplicate('grass'));
+  const create = () => {
+    const id = api.duplicate('grass');
+    touch(id);
+    setShare(id, ADD_SHARE);
+    setOpen(id);
+  };
+  const hidden = biomes.filter((b) => !shown(b));
   return (
     <>
       <div className="ss-mapgen-seed">
@@ -178,7 +203,7 @@ export function BiomesPanel({
       </div>
       <div className="ss-mapgen-seed">
         <span className="lbl">СВІТ</span>
-        <select className="ss-select sm" value={worldOf(shares)} onChange={(e) => setWorld(WORLD_PRESETS.find((w) => w.id === e.target.value))} aria-label="СВІТ">
+        <select className="ss-select sm" value={worldOf(shares)} onChange={(e) => { setKeep(new Set()); setOpen(null); setWorld(WORLD_PRESETS.find((w) => w.id === e.target.value)); }} aria-label="СВІТ">
           {!worldOf(shares) && <option value="">ВЛАСНИЙ</option>}
           {WORLD_PRESETS.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
         </select>
@@ -188,29 +213,35 @@ export function BiomesPanel({
         <div className="ss-seg sm">
           <button type="button" className={bioTool === 'off' ? 'on' : ''} onClick={() => setBioTool('off')}>ВИМК</button>
           <button type="button" className={bioTool === 'brush' ? 'on' : ''} onClick={() => setBioTool('brush')}>ПЕНЗЕЛЬ</button>
-          <button type="button" className={bioTool === 'erase' ? 'on' : ''} onClick={() => setBioTool('erase')}>ГУМКА</button>
+          <button type="button" className={bioTool === 'lasso' ? 'on' : ''} onClick={() => setBioTool('lasso')}>ЛАСО</button>
+          <button type="button" className={bioTool === 'poly' ? 'on' : ''} onClick={() => setBioTool('poly')}>ПОЛІГОН</button>
         </div>
         {bioTool !== 'off' && (
           <>
+            <div className="ss-seg sm">
+              <button type="button" className={!bioErase ? 'on' : ''} onClick={() => setBioErase(false)}>ДОДАТИ</button>
+              <button type="button" className={bioErase ? 'on' : ''} onClick={() => setBioErase(true)}>СТЕРТИ</button>
+            </div>
+            <div className="row">
+              <span className="lbl">БІОМ</span>
+              <select className="ss-select sm" value={bioBrush} onChange={(e) => setBioBrush(e.target.value)} aria-label="БІОМ">
+                <option value="">ЗГЕНЕРОВАНИЙ</option>
+                {biomes.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+              </select>
+            </div>
             {bioTool === 'brush' && (
               <div className="row">
-                <span className="lbl">БІОМ</span>
-                <select className="ss-select sm" value={bioBrush} onChange={(e) => setBioBrush(e.target.value)} aria-label="БІОМ">
-                  {biomes.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
-                </select>
+                <span className="lbl">РОЗМІР</span>
+                <input type="range" min={8} max={160} step={1} value={brush} onChange={(e) => setBrush(Number(e.target.value))} aria-label="РОЗМІР" />
+                <span className="num v">{brush}</span>
               </div>
             )}
-            <div className="row">
-              <span className="lbl">РОЗМІР</span>
-              <input type="range" min={8} max={160} step={1} value={brush} onChange={(e) => setBrush(Number(e.target.value))} aria-label="РОЗМІР" />
-              <span className="num v">{brush}</span>
-            </div>
           </>
         )}
         {hasPaint && <button type="button" className="btn-ghost" onClick={clearPaint}>ОЧИСТИТИ МАЗКИ</button>}
       </div>
       {groups.map((g) => {
-        const list = biomes.filter((b) => b.group === g.key);
+        const list = biomes.filter((b) => b.group === g.key && shown(b));
         if (!list.length) return null;
         return (
           <div key={g.key} className="ss-biome-group">
@@ -222,9 +253,10 @@ export function BiomesPanel({
                 biome={b}
                 style={styleOf(b.id)}
                 value={shares[b.id] || 0}
+                pct={pctOf(b.id)}
                 open={open === b.id}
                 onToggle={() => setOpen(open === b.id ? null : b.id)}
-                onShare={setShare}
+                onShare={onShare}
                 editor={
                   <BiomeEditor
                     biome={b}
@@ -244,6 +276,20 @@ export function BiomesPanel({
         );
       })}
       <div className="ss-mapgen-foot">
+        {hidden.length > 0 && (
+          <select className="ss-select sm" value="" onChange={(e) => add(e.target.value)} aria-label="ДОДАТИ БІОМ">
+            <option value="">+ ДОДАТИ БІОМ</option>
+            {groups.map((g) => {
+              const list = hidden.filter((b) => b.group === g.key);
+              if (!list.length) return null;
+              return (
+                <optgroup key={g.key} label={g.title}>
+                  {list.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                </optgroup>
+              );
+            })}
+          </select>
+        )}
         <button type="button" className="btn-ghost" onClick={create}>+ ВЛАСНИЙ БІОМ</button>
       </div>
     </>
@@ -447,7 +493,9 @@ export function DecorPanel({ look, setLook, decor: d, setDecor, reset }) {
   );
 }
 
-export function ReliefPanel({ tool, setTool, brush, setBrush, power, setPower, hasEdits, clear, oldRelief, upgrade }) {
+export function ReliefPanel({
+  tool, setTool, maskTool, setMaskTool, brush, setBrush, power, setPower, hasEdits, clear, oldRelief, upgrade,
+}) {
   const tools = [
     { id: 'raise', label: 'ПІДНЯТИ' },
     { id: 'lower', label: 'ОПУСТИТИ' },
@@ -461,6 +509,10 @@ export function ReliefPanel({ tool, setTool, brush, setBrush, power, setPower, h
         {tools.map((t) => (
           <button key={t.id} type="button" className={tool === t.id ? 'on' : ''} onClick={() => setTool(t.id)}>{t.label}</button>
         ))}
+      </div>
+      <div className="ss-seg sm">
+        <button type="button" className={maskTool === 'brush' ? 'on' : ''} onClick={() => setMaskTool('brush')}>ПЕНЗЕЛЬ</button>
+        <button type="button" className={maskTool === 'erase' ? 'on' : ''} onClick={() => setMaskTool('erase')}>ГУМКА</button>
       </div>
       <div className="row">
         <span className="lbl">РОЗМІР</span>
@@ -635,7 +687,10 @@ function when(iso) {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function MapsBar({ title, setTitle, mapId, saving, savedAt, onSave, onNew, onDelete, maps, listOpen, setListOpen, onOpen }) {
+export function MapsBar({
+  title, setTitle, mapId, saving, savedAt, onSave, onNew, onDelete, maps, listOpen, setListOpen, onOpen,
+  presets, presetsOpen, setPresetsOpen, presetName, setPresetName, onSavePreset, onApplyPreset, onDeletePreset,
+}) {
   return (
     <div className="ss-mapbar">
       <div className="row">
@@ -644,6 +699,9 @@ export function MapsBar({ title, setTitle, mapId, saving, savedAt, onSave, onNew
         {mapId ? <SyncBadge saving={saving} at={savedAt} /> : <button type="button" className="btn" onClick={onSave} disabled={saving}>ЗБЕРЕГТИ</button>}
         <button type="button" className={listOpen ? 'btn' : 'btn-ghost'} onClick={() => setListOpen(!listOpen)} aria-expanded={listOpen}>
           ЗБЕРЕЖЕНІ · {maps.length}
+        </button>
+        <button type="button" className={presetsOpen ? 'btn' : 'btn-ghost'} onClick={() => setPresetsOpen(!presetsOpen)} aria-expanded={presetsOpen}>
+          ПРЕСЕТИ · {presets.length}
         </button>
         <button type="button" className="btn-ghost" onClick={onNew}>НОВА</button>
         {mapId && <button type="button" className="btn-danger" onClick={onDelete}>ВИДАЛИТИ</button>}
@@ -658,6 +716,27 @@ export function MapsBar({ title, setTitle, mapId, saving, savedAt, onSave, onNew
             </button>
           ))}
         </div>
+      )}
+      {presetsOpen && (
+        <>
+          <form className="row" onSubmit={(e) => { e.preventDefault(); onSavePreset(); }}>
+            <span className="lbl">ПРЕСЕТ</span>
+            <input className="ss-input" value={presetName} onChange={(e) => setPresetName(e.target.value)} aria-label="НАЗВА ПРЕСЕТУ" />
+            <button type="submit" className="btn">ЗБЕРЕГТИ ПРЕСЕТ</button>
+          </form>
+          <div className="ss-maplist">
+            {presets.map((p) => (
+              <div key={p.id} className="card preset">
+                <button type="button" className="open" onClick={() => onApplyPreset(p.id)}>
+                  {p.preview ? <img src={p.preview} alt="" /> : <span className="ph" />}
+                  <span className="t">{p.title}</span>
+                  <span className="d num">{when(p.updatedAt)}</span>
+                </button>
+                <button type="button" className="btn-danger sm" onClick={() => onDeletePreset(p)}>ВИДАЛИТИ</button>
+              </div>
+            ))}
+          </div>
+        </>
       )}
     </div>
   );

@@ -2099,6 +2099,65 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
   --map-font-serif: 'Rajdhani', sans-serif; --map-label-upper: 1;
 }
 
+/* Мапа сектора (ГМ-панель → ЗОРЯНІ МАПИ): палітра полотна. */
+:root {
+  --sector-bg: #0c0d12; --sector-field: #13141b; --sector-edge: #3a3d4c; --sector-hex: #2c2f3b; --sector-num: #727789;
+  --sector-ink: #f1f3f8; --sector-dim: #a7aec0; --sector-note: #7fb4ff; --sector-route: #5aa8ff;
+  --sector-amber: #f2c94c; --sector-red: #e0605a; --sector-capital: #ff6b6b; --sector-select: #5fd3ea; --sector-hover: #5fd3ea66;
+  --sector-world-1: #4f7dff; --sector-world-2: #a9cfff; --sector-world-3: #eeeeee; --sector-world-4: #6fd1b0;
+  --sector-world-5: #d8a35a; --sector-world-6: #b07ad8;
+  --sector-faction-1: #e0605a; --sector-faction-2: #5aa8ff; --sector-faction-3: #f2c94c; --sector-faction-4: #6fd1b0;
+  --sector-faction-5: #b07ad8; --sector-faction-6: #ff9a5a;
+}
+/* Стилі мапи сектора: кожен клас перевизначає палітру --sector-* (СТАНДАРТ — :root). */
+.ss-sector-look-print {
+  --sector-bg: #f4f1e8; --sector-field: #fbf9f3; --sector-edge: #8a857a; --sector-hex: #b9b3a6; --sector-num: #6f6a60;
+  --sector-ink: #1d1b18; --sector-dim: #4a463f; --sector-note: #2a4f7a; --sector-route: #2a4f7a;
+  --sector-amber: #c98a12; --sector-red: #b3261e; --sector-capital: #b3261e; --sector-select: #1f6fb2; --sector-hover: #1f6fb266;
+  --sector-world-1: #1f4fa8; --sector-world-2: #2b6f4f; --sector-world-3: #1d1b18; --sector-world-4: #8a4b14;
+  --sector-world-5: #6a2f8a; --sector-world-6: #9a2a2a;
+  --sector-faction-1: #b3261e; --sector-faction-2: #1f4fa8; --sector-faction-3: #c98a12; --sector-faction-4: #2b7a5a;
+  --sector-faction-5: #6a2f8a; --sector-faction-6: #d0601a;
+}
+.ss-sector-look-blueprint {
+  --sector-bg: #0f2f5c; --sector-field: #123869; --sector-edge: #9cc3f0; --sector-hex: #4f7fb8; --sector-num: #9cc3f0;
+  --sector-ink: #f2f7ff; --sector-dim: #c4dcf8; --sector-note: #f2f7ff; --sector-route: #ffffff;
+  --sector-amber: #ffd166; --sector-red: #ff7b7b; --sector-capital: #ffd166; --sector-select: #ffffff; --sector-hover: #ffffff66;
+  --sector-world-1: #ffffff; --sector-world-2: #bfe0ff; --sector-world-3: #ffd166; --sector-world-4: #8ff0d0;
+  --sector-world-5: #ffb38a; --sector-world-6: #d9b8ff;
+  --sector-faction-1: #ff7b7b; --sector-faction-2: #8ff0d0; --sector-faction-3: #ffd166; --sector-faction-4: #ffffff;
+  --sector-faction-5: #d9b8ff; --sector-faction-6: #ffb38a;
+}
+.ss-sector-look-terminal {
+  --sector-bg: #050805; --sector-field: #081008; --sector-edge: #2f6b2f; --sector-hex: #1d4a1d; --sector-num: #4f9a4f;
+  --sector-ink: #9dff9d; --sector-dim: #5fcf5f; --sector-note: #9dff9d; --sector-route: #4dff88;
+  --sector-amber: #ffd23f; --sector-red: #ff5a4a; --sector-capital: #ffd23f; --sector-select: #c8ffc8; --sector-hover: #c8ffc866;
+  --sector-world-1: #9dff9d; --sector-world-2: #4dff88; --sector-world-3: #d8ffd8; --sector-world-4: #ffd23f;
+  --sector-world-5: #6fe0ff; --sector-world-6: #ff9a5a;
+  --sector-faction-1: #ff5a4a; --sector-faction-2: #6fe0ff; --sector-faction-3: #ffd23f; --sector-faction-4: #4dff88;
+  --sector-faction-5: #d08cff; --sector-faction-6: #ff9a5a;
+}
+.ss-sector-look-imperial {
+  --sector-bg: #10101e; --sector-field: #171629; --sector-edge: #8c7440; --sector-hex: #3d3654; --sector-num: #a08f66;
+  --sector-ink: #f3e6c4; --sector-dim: #cbb88a; --sector-note: #e3c77a; --sector-route: #e3c77a;
+  --sector-amber: #f0b43c; --sector-red: #d8504a; --sector-capital: #ff7a5c; --sector-select: #f3d27a; --sector-hover: #f3d27a66;
+  --sector-world-1: #e3c77a; --sector-world-2: #9fb6ff; --sector-world-3: #f3e6c4; --sector-world-4: #7fd0b0;
+  --sector-world-5: #d89a6a; --sector-world-6: #c08ae0;
+  --sector-faction-1: #d8504a; --sector-faction-2: #6f8fe8; --sector-faction-3: #e3c77a; --sector-faction-4: #5fb89a;
+  --sector-faction-5: #a86fd0; --sector-faction-6: #e8844a;
+}
+.ss-sector-item { display: flex; gap: 12px; width: 100%; padding: 6px 14px; background: none; border: 0; border-left: 2px solid transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.ss-sector-item:hover { background: var(--panel-inset); }
+.ss-sector-item.on { border-left-color: var(--accent); background: var(--panel-inset); }
+.ss-sector-item .num { color: var(--text-dim); min-width: 36px; }
+.ss-sector-colors { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; padding: 6px 14px; }
+.ss-sector-from { font-size: 12px; letter-spacing: 1px; color: var(--accent); }
+.ss-sector-route .pick { width: 100%; padding: 6px 0; background: none; border: 0; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.ss-sector-route.on .pick { color: var(--text-bright); }
+.ss-faction:has(> .btn-danger) { grid-template-columns: 34px minmax(0, 1fr) auto auto; padding: 4px 0; }
+.ss-mapgen-pad textarea.ss-input { width: 100%; resize: vertical; }
+.ss-mapgen-view.sector canvas { width: auto; max-width: 100%; max-height: calc(100vh - 150px); margin: 0 auto; }
+
 .ss-mapgen-wrap { display: flex; flex-direction: column; gap: 12px; }
 .ss-mapbar { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--panel-border); }
 .ss-mapbar .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -2108,6 +2167,8 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 .ss-maplist .card { display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--panel-sunken); border: 1px solid var(--panel-border); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .ss-maplist .card:hover { border-color: var(--accent-dim); }
 .ss-maplist .card.on { border-color: var(--accent); }
+.ss-maplist .card.preset { cursor: default; }
+.ss-maplist .card.preset .open { display: flex; flex-direction: column; gap: 4px; padding: 0; background: transparent; border: none; color: inherit; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
 .ss-maplist img, .ss-maplist .ph { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--panel-inset); }
 .ss-maplist .t { font-size: 12px; color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ss-maplist .d { font-size: 10px; color: var(--text-dimmer); }
@@ -2117,13 +2178,15 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 .ss-mapgen-seed .ss-input, .ss-mapgen-seed .ss-select { flex: 1; min-width: 0; }
 .ss-mapgen-seed:has(+ .ss-mapgen-seed) { border-bottom: none; padding-bottom: 0; }
 .ss-biome-group .gh { padding: 10px 14px 4px; font-size: 11px; letter-spacing: 2px; color: var(--text-dimmer); }
-.ss-biome { display: grid; grid-template-columns: minmax(0, 1fr) 72px 54px; gap: 8px; align-items: center; padding: 4px 14px; }
+.ss-biome { display: grid; grid-template-columns: minmax(0, 1fr) 64px 48px 40px; gap: 8px; align-items: center; padding: 4px 14px; }
 .ss-biome .pick { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0; background: transparent; border: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .ss-biome .sw { width: 40px; height: 24px; flex: none; display: block; border: 1px solid var(--panel-border); }
 .ss-biome .pick:hover .sw, .ss-biome.open .sw { border-color: var(--accent); }
 .ss-biome .nm { font-size: 11px; letter-spacing: 1px; line-height: 1.3; color: var(--text-dim); overflow-wrap: break-word; min-width: 0; }
 .ss-biome.on .nm, .ss-biome.open .nm { color: var(--text-bright); }
 .ss-biome input[type='range'] { width: 100%; accent-color: var(--accent); }
+.ss-biome .pct { font-size: 11px; text-align: right; white-space: nowrap; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.ss-biome.on .pct { color: var(--text-bright); }
 .ss-mapgen .ss-biome .ss-input.num { width: 100%; min-width: 0; text-align: right; padding-left: 4px; padding-right: 6px; -moz-appearance: textfield; appearance: textfield; }
 .ss-biome .ss-input::-webkit-inner-spin-button, .ss-biome .ss-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .ss-mapgen-tabs { padding: 10px 14px; border-bottom: 1px solid var(--rule); }
@@ -2146,7 +2209,8 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 .ss-mapgen-pad .row.chk { grid-template-columns: max-content minmax(0, 1fr); }
 .ss-mapgen-pad .row.chk > .ss-colorf { min-width: 118px; }
 .ss-mapgen .acts { display: flex; flex-wrap: wrap; gap: 6px; }
-.ss-mapgen-foot { padding: 6px 14px 12px; }
+.ss-mapgen-foot { display: flex; flex-direction: column; gap: 6px; padding: 6px 14px 12px; }
+.ss-mapgen-foot .ss-select { width: 100%; }
 .ss-mapgen-foot .btn-ghost { width: 100%; }
 .ss-faction-list { display: flex; flex-direction: column; }
 .ss-faction { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px; align-items: center; padding: 6px 14px; border-left: 2px solid transparent; }
@@ -2167,6 +2231,9 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 .ss-mapgen-tools .btn { margin-left: auto; }
 .ss-mapgen-view { padding: 10px; }
 .ss-mapgen-view canvas { display: block; width: 100%; height: auto; transition: opacity 0.15s; }
+.ss-mapgen-stage { overflow: hidden; }
+.ss-mapgen-stage canvas { transform-origin: 0 0; }
+.ss-mapgen-stage.pan canvas, .ss-mapgen-stage.pan canvas.tool { cursor: grab; }
 .ss-mapgen-view.busy canvas { opacity: 0.6; }
 @media (max-width: 1000px) {
   .ss-mapgen { grid-template-columns: minmax(0, 1fr); }
