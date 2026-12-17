@@ -4,15 +4,18 @@ import { Msg, Panel, useConfirm } from '../components/kit.jsx';
 import { BIOMES, DEFAULT_SHARES } from '../mapgen/biomes.js';
 import { GEN_VERSION, H, W } from '../mapgen/generate.js';
 import {
-  clearFaction, decodeTerr, drawBrush, drawCoastDash, drawFactionNames, drawFactions, drawGrid, drawLabels, drawRivers, encodeTerr,
+  FACTION_LOOK, ZONE_LOOK, clearFaction, decodeTerr, drawBrush, drawCoastDash, drawFactionNames, drawFactions, drawGrid, drawLabels, drawRivers, encodeTerr,
   factionCenters, hitLabel, paintStroke,
 } from '../mapgen/layers.js';
+import { makeZip } from '../mapgen/zip.js';
 import { BiomesPanel, FactionsPanel, LabelsPanel, MapsBar, WATER_KEYS, WaterPanel } from './gmmap/panels.jsx';
 
 // ГМ-панель → МАПИ: генератор континентів і редактор шарів.
 // Рельєф, біоми й вода рахуються у воркері (mapgen/worker.js) → базовий растр + річки.
-// Поверх — шари ФРАКЦІЇ (території пензлем, назва в найглибшій точці території) і
-// ПОЗНАЧКИ (міста, точки, підписи), сітка.
+// Поверх — шари ФРАКЦІЇ і ЗОНИ (території пензлем із власним виглядом: прозорість, візерунок
+// заливки, контур; назва в найглибшій точці території), ПОЗНАЧКИ (міста, точки, підписи), сітка.
+// Біоми можна перемішати (biomeSeed) і домалювати пензлем (растр bio + paintIds).
+// ЕКСПОРТ ШАРІВ — ZIP: рельєф, прозорі PNG фракцій, зон і позначок, map.json.
 //
 // Мапа — це дані, а не картинка: seed і параметри генератора, кольори/візерунки біомів,
 // власні біоми, вода, фракції, растр територій, позначки. Вони зберігаються в gm_maps
@@ -27,7 +30,7 @@ import { BiomesPanel, FactionsPanel, LabelsPanel, MapsBar, WATER_KEYS, WaterPane
 // Типові кольори — змінні --map-* з theme.css. Частки біомів завжди в сумі 100.
 
 const STORE = 'ss-mapgen';
-const EDIT_KEYS = ['seed', 'shape', 'look', 'shares', 'styles', 'custom', 'water', 'factions', 'labels'];
+const EDIT_KEYS = ['seed', 'shape', 'look', 'shares', 'styles', 'custom', 'water', 'factions', 'zones', 'labels', 'biomeSeed', 'paintIds'];
 const pickEdit = (s) => Object.fromEntries(EDIT_KEYS.map((k) => [k, s[k]]));
 const HISTORY_MAX = 100;
 const MERGE_MS = 700;
@@ -143,22 +146,39 @@ function blankState() {
     custom: [],
     water: {},
     factions: [],
+    zones: [],
     labels: [],
-    show: { factions: true, labels: true },
+    biomeSeed: null,
+    paintIds: [],
+    show: { factions: true, zones: true, labels: true },
   };
 }
 
 // Дані мапи (з бази чи чернетки) → стан редактора.
 function fromData(d) {
   const base = blankState();
-  if (!d || !Number.isFinite(d.seed)) return { state: base, terr: decodeTerr(null) };
+  if (!d || !Number.isFinite(d.seed)) return { state: base, terr: decodeRas(null) };
   const state = { ...base, show: { ...base.show, ...d.show } };
   for (const k of EDIT_KEYS) if (d[k] != null) state[k] = d[k];
-  return { state, terr: decodeTerr(d.terr) };
+  return { state, terr: decodeRas(d) };
 }
 
-function toData(state, terr) {
-  return { v: 2, gen: GEN_VERSION, ...pickEdit(state), show: state.show, terr: encodeTerr(terr) };
+// Растри шарів 400×300: території фракцій, зон і біоми, намальовані вручну.
+function decodeRas(d) {
+  return { factions: decodeTerr(d?.terr), zones: decodeTerr(d?.zterr), bio: decodeTerr(d?.bio) };
+}
+const cloneRas = (r) => ({ factions: r.factions.slice(), zones: r.zones.slice(), bio: r.bio.slice() });
+
+function toData(state, ras) {
+  return {
+    v: 2,
+    gen: GEN_VERSION,
+    ...pickEdit(state),
+    show: state.show,
+    terr: encodeTerr(ras.factions),
+    zterr: encodeTerr(ras.zones),
+    bio: encodeTerr(ras.bio),
+  };
 }
 
 function loadDraft() {
@@ -202,6 +222,10 @@ export default function GmMapSection() {
   const [meta, setMeta] = useState(initial.meta);
   const terrRef = useRef(initial.terr);
   const [terrTick, setTerrTick] = useState(0);
+  const [bioTick, setBioTick] = useState(0);
+  const [bioTool, setBioTool] = useState('off');
+  const [bioBrush, setBioBrush] = useState('grass');
+  const [zoneActive, setZoneActive] = useState(initial.state.zones[0]?.id ?? null);
   const [seedText, setSeedText] = useState(() => String(initial.state.seed));
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState('biomes');
@@ -234,6 +258,7 @@ export default function GmMapSection() {
   const skipDirty = useRef(true);
   const savingRef = useRef(false);
   const hist = useRef({ past: [], future: [], last: null, lastAt: 0, barrier: false, restoring: false });
+  const bioPaintingRef = useRef(false);
 
   // ---------- біоми й вода ----------
 
@@ -320,20 +345,30 @@ export default function GmMapSection() {
   // ---------- малювання ----------
 
   const live = useRef({});
-  live.current = { state, selected, tab, tool, brush, active, water, look, terrTick, meta };
+  live.current = { state, selected, tab, tool, brush, active, zoneActive, bioTool, bioBrush, water, look, terrTick, bioTick, meta };
 
   const compose = useCallback((ctx, exportMode = false) => {
     const L = live.current;
     if (!baseRef.current) return;
-    ctx.drawImage(baseRef.current, 0, 0);
-    if (L.state.show.factions) drawFactions(ctx, terrRef.current, L.state.factions, landRef.current);
-    drawGrid(ctx, L.look.grid);
+    const layers = exportMode === true ? null : exportMode;
+    const want = (k) => (layers ? layers.includes(k) : L.state.show[k]);
+    const ras = terrRef.current;
+    if (!layers || layers.includes('base')) {
+      ctx.drawImage(baseRef.current, 0, 0);
+      drawGrid(ctx, L.look.grid);
+    }
+    if (want('factions')) drawFactions(ctx, ras.factions, L.state.factions, landRef.current, FACTION_LOOK);
+    if (want('zones')) drawFactions(ctx, ras.zones, L.state.zones, landRef.current, ZONE_LOOK);
     const halo = L.look.halo;
-    if (L.state.show.factions && L.state.factions.length) {
-      const centers = factionCenters(terrRef.current, L.state.factions, landRef.current, L.terrTick);
+    if (want('factions') && L.state.factions.length) {
+      const centers = factionCenters(ras.factions, L.state.factions, landRef.current, L.terrTick, 'factions');
       drawFactionNames(ctx, L.state.factions, centers, halo, L.look.fonts, L.look.factionInk);
     }
-    if (L.state.show.labels) {
+    if (want('zones') && L.state.zones.length) {
+      const centers = factionCenters(ras.zones, L.state.zones, landRef.current, L.terrTick, 'zones');
+      drawFactionNames(ctx, L.state.zones, centers, halo, L.look.fonts, L.look.factionInk);
+    }
+    if (want('labels')) {
       const c = { ink: L.look.ink, halo, water: L.look.labelWater, select: L.look.select, fonts: L.look.fonts, upper: L.look.upper };
       const boxes = drawLabels(ctx, L.state.labels, c, exportMode || L.tab !== 'labels' ? null : L.selected);
       if (!exportMode) boxesRef.current = boxes;
@@ -341,7 +376,8 @@ export default function GmMapSection() {
       boxesRef.current = [];
     }
     const h = hoverRef.current;
-    if (!exportMode && h && L.tab === 'factions') drawBrush(ctx, h.x, h.y, L.brush, L.look.select);
+    const painting = L.tab === 'factions' || L.tab === 'zones' || (L.tab === 'biomes' && L.bioTool !== 'off');
+    if (!exportMode && h && painting) drawBrush(ctx, h.x, h.y, L.brush, L.look.select);
   }, []);
 
   const frame = useRef(0);
@@ -416,7 +452,7 @@ export default function GmMapSection() {
     };
   }, [post, redraw]);
 
-  const genKey = JSON.stringify([state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water]);
+  const genKey = JSON.stringify([state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water, state.biomeSeed, state.paintIds, bioTick]);
   useEffect(() => {
     const t = setTimeout(() => {
       const pal = {
@@ -439,14 +475,15 @@ export default function GmMapSection() {
         return { id: b.id, t: b.t, m: b.m, hw: b.hw, rain: b.rain, pattern: s.pattern, peaks: s.peaks };
       });
       reqId.current += 1;
-      post({ id: reqId.current, seed: state.seed, shape: state.shape, shares: state.shares, pal, defs });
-    }, 250);
+      const paint = { raster: terrRef.current.bio.slice(), ids: state.paintIds };
+      post({ id: reqId.current, seed: state.seed, shape: state.shape, shares: state.shares, pal, defs, biomeSeed: state.biomeSeed, paint });
+    }, bioPaintingRef.current ? 0 : 250);
     return () => clearTimeout(t);
   }, [genKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     redraw();
-  }, [state.factions, state.labels, state.show, selected, terrTick, fontTick, tab, brush, redraw]);
+  }, [state.factions, state.zones, state.labels, state.show, selected, terrTick, fontTick, tab, brush, bioTool, redraw]);
 
   useEffect(() => {
     if (!document.fonts) return;
@@ -460,10 +497,13 @@ export default function GmMapSection() {
 
   // ---------- історія змін ----------
 
-  const snap = () => ({ state: pickEdit(live.current.state), terr: terrRef.current.slice(), tick: live.current.terrTick });
+  const snap = () => ({ state: pickEdit(live.current.state), terr: cloneRas(terrRef.current), tick: `${live.current.terrTick}:${live.current.bioTick}` });
   const same = (a, b) => a.tick === b.tick && EDIT_KEYS.every((k) => a.state[k] === b.state[k]);
 
-  const editDeps = [state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water, state.factions, state.labels, terrTick];
+  const editDeps = [
+    state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water,
+    state.factions, state.zones, state.labels, state.biomeSeed, state.paintIds, terrTick, bioTick,
+  ];
   useEffect(() => {
     const h = hist.current;
     const cur = snap();
@@ -491,8 +531,9 @@ export default function GmMapSection() {
     const h = hist.current;
     h.restoring = true;
     setState((st) => ({ ...st, ...s.state }));
-    terrRef.current = s.terr.slice();
+    terrRef.current = cloneRas(s.terr);
     setTerrTick((n) => n + 1);
+    setBioTick((n) => n + 1);
     setSeedText(String(s.state.seed));
     setSelected((id) => (s.state.labels.some((l) => l.id === id) ? id : null));
     setHistInfo({ u: h.past.length, r: h.future.length });
@@ -593,6 +634,8 @@ export default function GmMapSection() {
     setState(st);
     setMeta(m);
     setTerrTick((n) => n + 1);
+    setBioTick((n) => n + 1);
+    setZoneActive(st.zones[0]?.id ?? null);
     setSeedText(String(st.seed));
     setSelected(null);
     setActive(st.factions[0]?.id ?? null);
@@ -664,39 +707,69 @@ export default function GmMapSection() {
     setState((s) => ({ ...s, seed: n }));
   };
 
-  // ---------- фракції ----------
+  // ---------- фракції й зони (однакові шари територій) ----------
 
-  const factionApi = useMemo(
-    () => ({
-      add: () => {
-        const used = new Set(state.factions.map((f) => f.id));
-        let id = 1;
-        while (used.has(id) && id < 255) id++;
-        if (used.has(id)) return;
-        const color = look.factions[state.factions.length % 8];
-        setState((s) => ({ ...s, factions: [...s.factions, { id, name: '', color }] }));
-        setActive(id);
-        setTool('brush');
-      },
-      update: (id, patch) => setState((s) => ({ ...s, factions: s.factions.map((f) => (f.id === id ? { ...f, ...patch } : f)) })),
-      remove: async (f) => {
-        const name = f.name.trim();
-        const ok = await ask({
-          title: 'ВИДАЛИТИ ФРАКЦІЮ',
-          question: name ? `Видалити «${name}» разом із її територією?` : 'Видалити фракцію разом із її територією?',
-          tone: 'danger',
-          yesLabel: 'ВИДАЛИТИ',
-        });
-        if (!ok) return;
-        hist.current.barrier = true;
-        clearFaction(terrRef.current, f.id);
-        setTerrTick((n) => n + 1);
-        setState((s) => ({ ...s, factions: s.factions.filter((x) => x.id !== f.id) }));
-        if (active === f.id) setActive(null);
-      },
-    }),
-    [state.factions, ask, active],
-  );
+  const territoryApi = (key, current, setCurrent, title, what, shift = 0) => ({
+    add: () => {
+      const list = state[key];
+      const used = new Set(list.map((f) => f.id));
+      let id = 1;
+      while (used.has(id) && id < 255) id++;
+      if (used.has(id)) return;
+      const color = look.factions[(list.length + shift) % 8];
+      setState((s) => ({ ...s, [key]: [...s[key], { id, name: '', color }] }));
+      setCurrent(id);
+      setTool('brush');
+    },
+    update: (id, patch) => setState((s) => ({ ...s, [key]: s[key].map((f) => (f.id === id ? { ...f, ...patch } : f)) })),
+    setLook: (id, patch) => setState((s) => ({ ...s, [key]: s[key].map((f) => (f.id === id ? { ...f, look: { ...f.look, ...patch } } : f)) })),
+    resetLook: (id) => setState((s) => ({
+      ...s,
+      [key]: s[key].map((f) => {
+        if (f.id !== id) return f;
+        const { look: _drop, ...rest } = f;
+        return rest;
+      }),
+    })),
+    remove: async (f) => {
+      const name = f.name.trim();
+      const ok = await ask({
+        title,
+        question: name ? `Видалити «${name}» разом із ${what}?` : `Видалити разом із ${what}?`,
+        tone: 'danger',
+        yesLabel: 'ВИДАЛИТИ',
+      });
+      if (!ok) return;
+      hist.current.barrier = true;
+      clearFaction(terrRef.current[key], f.id);
+      setTerrTick((n) => n + 1);
+      setState((s) => ({ ...s, [key]: s[key].filter((x) => x.id !== f.id) }));
+      if (current === f.id) setCurrent(null);
+    },
+  });
+  const factionApi = territoryApi('factions', active, setActive, 'ВИДАЛИТИ ФРАКЦІЮ', 'її територією');
+  const zoneApi = territoryApi('zones', zoneActive, setZoneActive, 'ВИДАЛИТИ ЗОНУ', 'її територією', 3);
+
+  // ---------- біоми вручну ----------
+
+  const reshuffle = () => setState((s) => ({ ...s, biomeSeed: Math.floor(Math.random() * 1e9) }));
+  const clearPaint = () => {
+    hist.current.barrier = true;
+    terrRef.current.bio.fill(0);
+    setState((s) => ({ ...s, paintIds: [] }));
+    setBioTick((n) => n + 1);
+  };
+  // Номер біому в растрі мазків (1…255); новий біом дописується до списку paintIds.
+  const paintValue = (id) => {
+    const ids = live.current.state.paintIds;
+    const k = ids.indexOf(id);
+    if (k >= 0) return k + 1;
+    if (ids.length >= 255) return null;
+    const next = [...ids, id];
+    live.current.state = { ...live.current.state, paintIds: next };
+    setState((s) => ({ ...s, paintIds: next }));
+    return next.length;
+  };
 
   // ---------- позначки ----------
 
@@ -722,14 +795,24 @@ export default function GmMapSection() {
   const onDown = (e) => {
     if (e.button !== 0) return;
     const p = toMap(e);
-    if (tab === 'factions') {
-      const value = tool === 'erase' ? 0 : active;
-      if (value == null || (value && !state.factions.some((f) => f.id === value))) return;
+    if (tab === 'factions' || tab === 'zones') {
+      const cur = tab === 'zones' ? zoneActive : active;
+      const value = tool === 'erase' ? 0 : cur;
+      if (value == null || (value && !state[tab].some((f) => f.id === value))) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       hist.current.barrier = true;
-      dragRef.current = { kind: 'paint', value, x: p.x, y: p.y };
-      paintStroke(terrRef.current, p.x, p.y, p.x, p.y, brush, value);
+      dragRef.current = { kind: 'paint', layer: tab, value, x: p.x, y: p.y };
+      paintStroke(terrRef.current[tab], p.x, p.y, p.x, p.y, brush, value);
       redraw();
+    } else if (tab === 'biomes' && bioTool !== 'off') {
+      const value = bioTool === 'erase' ? 0 : paintValue(bioBrush);
+      if (value == null) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      hist.current.barrier = true;
+      bioPaintingRef.current = true;
+      dragRef.current = { kind: 'bio', value, x: p.x, y: p.y };
+      paintStroke(terrRef.current.bio, p.x, p.y, p.x, p.y, brush, value);
+      setBioTick((n) => n + 1);
     } else if (tab === 'labels') {
       // Без цього mousedown забирає фокус із поля НАЗВА, яке щойно отримало його.
       e.preventDefault();
@@ -752,12 +835,17 @@ export default function GmMapSection() {
   const onMove = (e) => {
     const p = toMap(e);
     const d = dragRef.current;
-    if (tab === 'factions') {
+    if (tab === 'factions' || tab === 'zones' || (tab === 'biomes' && bioTool !== 'off')) {
       hoverRef.current = p;
       if (d?.kind === 'paint') {
-        paintStroke(terrRef.current, d.x, d.y, p.x, p.y, brush, d.value);
+        paintStroke(terrRef.current[d.layer], d.x, d.y, p.x, p.y, brush, d.value);
         d.x = p.x;
         d.y = p.y;
+      } else if (d?.kind === 'bio') {
+        paintStroke(terrRef.current.bio, d.x, d.y, p.x, p.y, brush, d.value);
+        d.x = p.x;
+        d.y = p.y;
+        setBioTick((n) => n + 1);
       }
       redraw();
     } else if (d?.kind === 'label') {
@@ -767,6 +855,7 @@ export default function GmMapSection() {
 
   const onUp = () => {
     if (dragRef.current?.kind === 'paint') setTerrTick((n) => n + 1);
+    bioPaintingRef.current = false;
     dragRef.current = null;
   };
 
@@ -803,16 +892,37 @@ export default function GmMapSection() {
 
   // ---------- експорт ----------
 
+  const fileBase = () => meta.title.trim().replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '-') || `continent-${state.seed}`;
+  const save = (blob, name) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
   const download = () => {
     renderFull().toBlob((blob) => {
-      if (!blob) return;
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      const name = meta.title.trim().replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '-');
-      a.download = `${name || `continent-${state.seed}`}.png`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      if (blob) save(blob, `${fileBase()}.png`);
     }, 'image/png');
+  };
+
+  // Шари окремими файлами: рельєф із сіткою, прозорі PNG фракцій, зон і позначок, дані мапи.
+  const downloadLayers = async () => {
+    const png = (layers) => {
+      const c = document.createElement('canvas');
+      c.width = W;
+      c.height = H;
+      compose(c.getContext('2d'), layers);
+      return new Promise((ok) => c.toBlob(ok, 'image/png'));
+    };
+    const bytes = async (blob) => new Uint8Array(await blob.arrayBuffer());
+    const files = [];
+    for (const [name, layer] of [['1-relief.png', 'base'], ['2-factions.png', 'factions'], ['3-zones.png', 'zones'], ['4-labels.png', 'labels']]) {
+      files.push({ name, data: await bytes(await png([layer])) });
+    }
+    const json = JSON.stringify({ title: meta.title, ...toData(state, terrRef.current) });
+    files.push({ name: 'map.json', data: new TextEncoder().encode(json) });
+    save(makeZip(files), `${fileBase()}-layers.zip`);
   };
 
   const toggle = (k) => setState((s) => ({ ...s, show: { ...s.show, [k]: !s.show[k] } }));
@@ -822,9 +932,10 @@ export default function GmMapSection() {
     { id: 'biomes', label: 'БІОМИ' },
     { id: 'water', label: 'ВОДА' },
     { id: 'factions', label: 'ФРАКЦІЇ' },
+    { id: 'zones', label: 'ЗОНИ' },
     { id: 'labels', label: 'ПОЗНАЧКИ' },
   ];
-  const interactive = tab === 'factions' || tab === 'labels';
+  const interactive = tab === 'factions' || tab === 'zones' || tab === 'labels' || (tab === 'biomes' && bioTool !== 'off');
 
   return (
     <div className="ss-mapgen-wrap">
@@ -868,6 +979,15 @@ export default function GmMapSection() {
               shares={state.shares}
               setShare={setShare}
               api={biomeApi}
+              reshuffle={reshuffle}
+              bioTool={bioTool}
+              setBioTool={setBioTool}
+              bioBrush={bioBrush}
+              setBioBrush={setBioBrush}
+              brush={brush}
+              setBrush={setBrush}
+              clearPaint={clearPaint}
+              hasPaint={state.paintIds.length > 0}
             />
           )}
           {tab === 'water' && (
@@ -888,6 +1008,22 @@ export default function GmMapSection() {
               brush={brush}
               setBrush={setBrush}
               api={factionApi}
+              defaults={FACTION_LOOK}
+              addLabel="+ ФРАКЦІЯ"
+            />
+          )}
+          {tab === 'zones' && (
+            <FactionsPanel
+              factions={state.zones}
+              active={zoneActive}
+              setActive={setZoneActive}
+              tool={tool}
+              setTool={setTool}
+              brush={brush}
+              setBrush={setBrush}
+              api={zoneApi}
+              defaults={ZONE_LOOK}
+              addLabel="+ ЗОНА"
             />
           )}
           {tab === 'labels' && (
@@ -900,9 +1036,11 @@ export default function GmMapSection() {
             <button type="button" className="btn-ghost" onClick={redo} disabled={!histInfo.r}>ПОВТОРИТИ</button>
             <div className="ss-seg sm">
               <button type="button" className={state.show.factions ? 'on' : ''} onClick={() => toggle('factions')}>ФРАКЦІЇ</button>
+              <button type="button" className={state.show.zones ? 'on' : ''} onClick={() => toggle('zones')}>ЗОНИ</button>
               <button type="button" className={state.show.labels ? 'on' : ''} onClick={() => toggle('labels')}>ПОЗНАЧКИ</button>
             </div>
             <button type="button" className="btn" onClick={download} disabled={busy}>ЕКСПОРТ PNG</button>
+            <button type="button" className="btn-ghost" onClick={downloadLayers} disabled={busy}>ЕКСПОРТ ШАРІВ</button>
           </div>
           <div className={`ss-mapgen-view${busy ? ' busy' : ''}`}>
             <canvas

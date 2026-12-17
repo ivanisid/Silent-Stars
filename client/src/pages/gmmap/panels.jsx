@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SyncBadge } from '../../components/kit.jsx';
 import { BIOMES, PATTERNS, patternCov } from '../../mapgen/biomes.js';
-import { LABEL_KINDS } from '../../mapgen/layers.js';
+import { FILL_KINDS, LABEL_KINDS, LINE_KINDS } from '../../mapgen/layers.js';
 import { SHAPES } from '../../mapgen/generate.js';
 import { rng, simplex } from '../../mapgen/noise.js';
 
@@ -113,7 +113,10 @@ function BiomeRow({ biome, style, value, open, onToggle, onShare, editor }) {
   );
 }
 
-export function BiomesPanel({ seedText, setSeedText, applySeed, newSeed, shape, setShape, look, setLook, biomes, styleOf, overridden, shares, setShare, api }) {
+export function BiomesPanel({
+  seedText, setSeedText, applySeed, newSeed, shape, setShape, look, setLook, biomes, styleOf, overridden, shares, setShare, api,
+  reshuffle, bioTool, setBioTool, bioBrush, setBioBrush, brush, setBrush, clearPaint, hasPaint,
+}) {
   const [open, setOpen] = useState(null);
   const groups = [
     { key: 'real', title: 'ПРИРОДНІ' },
@@ -152,6 +155,32 @@ export function BiomesPanel({ seedText, setSeedText, applySeed, newSeed, shape, 
             </optgroup>
           ))}
         </select>
+      </div>
+      <div className="ss-mapgen-pad tools">
+        <button type="button" className="btn-ghost" onClick={reshuffle}>ПЕРЕМІШАТИ БІОМИ</button>
+        <div className="ss-seg sm">
+          <button type="button" className={bioTool === 'off' ? 'on' : ''} onClick={() => setBioTool('off')}>ВИМК</button>
+          <button type="button" className={bioTool === 'brush' ? 'on' : ''} onClick={() => setBioTool('brush')}>ПЕНЗЕЛЬ</button>
+          <button type="button" className={bioTool === 'erase' ? 'on' : ''} onClick={() => setBioTool('erase')}>ГУМКА</button>
+        </div>
+        {bioTool !== 'off' && (
+          <>
+            {bioTool === 'brush' && (
+              <div className="row">
+                <span className="lbl">БІОМ</span>
+                <select className="ss-select sm" value={bioBrush} onChange={(e) => setBioBrush(e.target.value)} aria-label="БІОМ">
+                  {biomes.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                </select>
+              </div>
+            )}
+            <div className="row">
+              <span className="lbl">РОЗМІР</span>
+              <input type="range" min={8} max={160} step={1} value={brush} onChange={(e) => setBrush(Number(e.target.value))} aria-label="РОЗМІР" />
+              <span className="num v">{brush}</span>
+            </div>
+          </>
+        )}
+        {hasPaint && <button type="button" className="btn-ghost" onClick={clearPaint}>ОЧИСТИТИ МАЗКИ</button>}
       </div>
       {groups.map((g) => {
         const list = biomes.filter((b) => b.group === g.key);
@@ -235,7 +264,45 @@ export function WaterPanel({ water, setWater, reset, changed }) {
 
 // ---------------- ФРАКЦІЇ ----------------
 
-export function FactionsPanel({ factions, active, setActive, tool, setTool, brush, setBrush, api }) {
+function TerritoryLook({ item, defaults, api }) {
+  const st = { ...defaults, ...item.look };
+  const set = (patch) => api.setLook(item.id, patch);
+  return (
+    <div className="ss-biome-ed">
+      <div className="row">
+        <span className="lbl">ПРОЗОРІСТЬ</span>
+        <input type="range" min={0} max={100} step={1} value={100 - st.opacity} onChange={(e) => set({ opacity: 100 - Number(e.target.value) })} aria-label="ПРОЗОРІСТЬ" />
+        <span className="num v">{100 - st.opacity}</span>
+      </div>
+      <div className="row">
+        <span className="lbl">ЗАЛИВКА</span>
+        <select className="ss-select sm" value={st.fill} onChange={(e) => set({ fill: e.target.value })}>
+          {FILL_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+        </select>
+      </div>
+      <div className="row">
+        <span className="lbl">КОНТУР</span>
+        <select className="ss-select sm" value={st.line} onChange={(e) => set({ line: e.target.value })}>
+          {LINE_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+        </select>
+      </div>
+      <div className="row">
+        <span className="lbl">ТОВЩИНА</span>
+        <input type="range" min={1} max={10} step={1} value={st.width} onChange={(e) => set({ width: Number(e.target.value) })} aria-label="ТОВЩИНА" />
+        <span className="num v">{st.width}</span>
+      </div>
+      {item.look && (
+        <div className="acts">
+          <button type="button" className="btn-ghost" onClick={() => api.resetLook(item.id)}>СКИНУТИ</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Фракції й зони — однакові шари територій; різняться типовим виглядом і підписом кнопки.
+export function FactionsPanel({ factions, active, setActive, tool, setTool, brush, setBrush, api, defaults, addLabel }) {
+  const [lookOpen, setLookOpen] = useState(null);
   return (
     <>
       <div className="ss-mapgen-pad tools">
@@ -251,25 +318,29 @@ export function FactionsPanel({ factions, active, setActive, tool, setTool, brus
       </div>
       <div className="ss-faction-list">
         {factions.map((f) => (
-          <div key={f.id} className={`ss-faction${active === f.id && tool === 'brush' ? ' on' : ''}`}>
-            <input type="color" value={f.color} onChange={(e) => api.update(f.id, { color: e.target.value })} aria-label={f.name} />
-            <input
-              className="ss-input sm"
-              value={f.name}
-              autoFocus={!f.name && f.id === active}
-              onFocus={() => { setActive(f.id); setTool('brush'); }}
-              onChange={(e) => api.update(f.id, { name: e.target.value })}
-              aria-label="НАЗВА"
-            />
-            <div className="acts">
-              <button type="button" className={active === f.id && tool === 'brush' ? 'btn' : 'btn-ghost'} onClick={() => { setActive(f.id); setTool('brush'); }}>МАЛЮВАТИ</button>
-              <button type="button" className="btn-danger" onClick={() => api.remove(f)}>ВИДАЛИТИ</button>
+          <div key={f.id}>
+            <div className={`ss-faction${active === f.id && tool === 'brush' ? ' on' : ''}`}>
+              <input type="color" value={f.color} onChange={(e) => api.update(f.id, { color: e.target.value })} aria-label={f.name} />
+              <input
+                className="ss-input sm"
+                value={f.name}
+                autoFocus={!f.name && f.id === active}
+                onFocus={() => { setActive(f.id); setTool('brush'); }}
+                onChange={(e) => api.update(f.id, { name: e.target.value })}
+                aria-label="НАЗВА"
+              />
+              <div className="acts">
+                <button type="button" className={active === f.id && tool === 'brush' ? 'btn' : 'btn-ghost'} onClick={() => { setActive(f.id); setTool('brush'); }}>МАЛЮВАТИ</button>
+                <button type="button" className={lookOpen === f.id ? 'btn' : 'btn-ghost'} onClick={() => setLookOpen(lookOpen === f.id ? null : f.id)}>ВИГЛЯД</button>
+                <button type="button" className="btn-danger" onClick={() => api.remove(f)}>ВИДАЛИТИ</button>
+              </div>
             </div>
+            {lookOpen === f.id && <TerritoryLook item={f} defaults={defaults} api={api} />}
           </div>
         ))}
       </div>
       <div className="ss-mapgen-foot">
-        <button type="button" className="btn-ghost" onClick={api.add}>+ ФРАКЦІЯ</button>
+        <button type="button" className="btn-ghost" onClick={api.add}>{addLabel}</button>
       </div>
     </>
   );

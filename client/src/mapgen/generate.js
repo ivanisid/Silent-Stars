@@ -683,9 +683,38 @@ function landMask(T) {
   return m;
 }
 
+// Біоми, намальовані вручну: растр PW×PH (клітинка PR px), значення — номер у списку ids + 1.
+// Межі мазків трохи викривлені шумом, щоб не було видно квадратів растра.
+const PR = 4;
+const PW = W / PR;
+const PH = H / PR;
+function withPaint(base, paint, defs, seed) {
+  if (!paint?.raster || !paint.ids?.length) return base;
+  const idx = paint.ids.map((id) => defs.findIndex((d) => d.id === id));
+  const { raster } = paint;
+  let any = false;
+  for (let i = 0; i < raster.length && !any; i++) if (raster[i] && idx[raster[i] - 1] >= 0) any = true;
+  if (!any) return base;
+  const nz = simplex(rng((seed + 77) >>> 0));
+  return {
+    actual: base.actual,
+    biomeAt: (px, py) => {
+      const wx = px + 6 * nz(px / 23, py / 23);
+      const wy = py + 6 * nz(px / 23 + 31.7, py / 23 + 11.3);
+      const ci = Math.min(PW - 1, Math.max(0, Math.floor(wx / PR)));
+      const cj = Math.min(PH - 1, Math.max(0, Math.floor(wy / PR)));
+      const v = raster[cj * PW + ci];
+      const k = v ? idx[v - 1] : -1;
+      return k >= 0 ? k : base.biomeAt(px, py);
+    },
+  };
+}
+
 // defs — біоми в порядку списку: { id, t, m, hw, rain, pattern, peaks }; pal.biomes — кольори за id.
-export function generate(T, shares, pal, defs) {
-  const biomes = assignBiomes(T.seed, T, shares, defs);
+// opts.biomeSeed — інше розміщення біомів на тому самому рельєфі; opts.paint — ручні мазки.
+export function generate(T, shares, pal, defs, opts = {}) {
+  const bseed = Number.isFinite(opts.biomeSeed) ? opts.biomeSeed >>> 0 : T.seed;
+  const biomes = withPaint(assignBiomes(bseed, T, shares, defs), opts.paint, defs, T.seed);
   const riv = rivers(T, biomes.biomeAt, simplex(rng((T.seed + 9) >>> 0)), defs);
   const pixels = render(T, biomes, pal, defs);
   return { pixels, rivers: riv, actual: biomes.actual, land: landMask(T), GW, GH };

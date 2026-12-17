@@ -5,9 +5,9 @@ import { H, W, generate, terrain } from './generate.js';
 let cache = null;
 
 self.onmessage = (ev) => {
-  const { id, seed, shape, shares, pal, defs } = ev.data;
+  const { id, seed, shape, shares, pal, defs, biomeSeed, paint } = ev.data;
   if (!cache || cache.seed !== seed || cache.shape !== shape) cache = terrain(seed, shape);
-  const r = generate(cache, shares, pal, defs);
+  const r = generate(cache, shares, pal, defs, { biomeSeed, paint });
   self.postMessage(
     { id, seed, W, H, pixels: r.pixels, rivers: r.rivers, actual: r.actual, land: r.land, GW: r.GW, GH: r.GH },
     [r.pixels.buffer, r.land.buffer],

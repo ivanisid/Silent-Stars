@@ -103,46 +103,83 @@ function blurred(terr, id) {
   return b;
 }
 
-// Сегменти ізолінії 0.5 → у шлях (кожен окремим moveTo/lineTo).
-function contour(ctx, F) {
-  const T = 0.5;
-  const px = (i) => (i + 0.5) * TR;
-  for (let j = 0; j < TH - 1; j++) {
-    for (let i = 0; i < TW - 1; i++) {
-      const va = F[j * TW + i];
-      const vb = F[j * TW + i + 1];
-      const vc = F[(j + 1) * TW + i + 1];
-      const vd = F[(j + 1) * TW + i];
+// Ізолінія поля F (w×h) на рівні T, зшита в ламані (масиви [x, y] у клітинках сітки), щоб
+// пунктир ішов уздовж лінії, а не починався заново на кожному відрізку.
+function isoLines(F, w, h, T) {
+  const pts = [];
+  const links = [];
+  const at = new Map();
+  const segs = [];
+  const point = (x, y) => {
+    const k = `${x.toFixed(4)},${y.toFixed(4)}`;
+    let id = at.get(k);
+    if (id === undefined) {
+      id = pts.length;
+      pts.push([x, y]);
+      links.push([]);
+      at.set(k, id);
+    }
+    return id;
+  };
+  const lerp = (a, b) => (b === a ? 0.5 : (T - a) / (b - a));
+  for (let j = 0; j < h - 1; j++) {
+    for (let i = 0; i < w - 1; i++) {
+      const va = F[j * w + i];
+      const vb = F[j * w + i + 1];
+      const vc = F[(j + 1) * w + i + 1];
+      const vd = F[(j + 1) * w + i];
       const c = (va >= T ? 8 : 0) | (vb >= T ? 4 : 0) | (vc >= T ? 2 : 0) | (vd >= T ? 1 : 0);
       if (c === 0 || c === 15) continue;
-      const x0 = px(i);
-      const x1 = px(i + 1);
-      const y0 = px(j);
-      const y1 = px(j + 1);
       const e = [
-        () => [x0 + ((T - va) / (vb - va)) * TR, y0],
-        () => [x1, y0 + ((T - vb) / (vc - vb)) * TR],
-        () => [x0 + ((T - vd) / (vc - vd)) * TR, y1],
-        () => [x0, y0 + ((T - va) / (vd - va)) * TR],
+        () => point(i + lerp(va, vb), j),
+        () => point(i + 1, j + lerp(vb, vc)),
+        () => point(i + lerp(vd, vc), j + 1),
+        () => point(i, j + lerp(va, vd)),
       ];
-      const seg = (p, q) => {
+      const pairs = {
+        1: [[3, 2]], 14: [[3, 2]], 2: [[1, 2]], 13: [[1, 2]], 3: [[3, 1]], 12: [[3, 1]],
+        4: [[0, 1]], 11: [[0, 1]], 5: [[3, 0], [1, 2]], 6: [[0, 2]], 9: [[0, 2]],
+        7: [[3, 0]], 8: [[3, 0]], 10: [[0, 1], [2, 3]],
+      }[c];
+      for (const [p, q] of pairs) {
         const a = e[p]();
         const b = e[q]();
-        ctx.moveTo(a[0], a[1]);
-        ctx.lineTo(b[0], b[1]);
-      };
-      switch (c) {
-        case 1: case 14: seg(3, 2); break;
-        case 2: case 13: seg(1, 2); break;
-        case 3: case 12: seg(3, 1); break;
-        case 4: case 11: seg(0, 1); break;
-        case 5: seg(3, 0); seg(1, 2); break;
-        case 6: case 9: seg(0, 2); break;
-        case 7: case 8: seg(3, 0); break;
-        case 10: seg(0, 1); seg(2, 3); break;
-        default: break;
+        if (a === b) continue;
+        links[a].push(segs.length);
+        links[b].push(segs.length);
+        segs.push([a, b]);
       }
     }
+  }
+  const used = new Uint8Array(segs.length);
+  const lines = [];
+  for (let s0 = 0; s0 < segs.length; s0++) {
+    if (used[s0]) continue;
+    used[s0] = 1;
+    const line = [segs[s0][0], segs[s0][1]];
+    for (const fwd of [true, false]) {
+      for (;;) {
+        const end = fwd ? line[line.length - 1] : line[0];
+        const next = links[end].find((k) => !used[k]);
+        if (next === undefined) break;
+        used[next] = 1;
+        const other = segs[next][0] === end ? segs[next][1] : segs[next][0];
+        if (fwd) line.push(other);
+        else line.unshift(other);
+      }
+    }
+    lines.push(line.map((k) => pts[k]));
+  }
+  return lines;
+}
+
+function strokeLines(ctx, lines, sx, sy, ox = 0, oy = 0, minLen = 2) {
+  for (const line of lines) {
+    if (line.length < minLen) continue;
+    ctx.beginPath();
+    ctx.moveTo((line[0][0] + ox) * sx, (line[0][1] + oy) * sy);
+    for (let k = 1; k < line.length; k++) ctx.lineTo((line[k][0] + ox) * sx, (line[k][1] + oy) * sy);
+    ctx.stroke();
   }
 }
 
@@ -169,7 +206,57 @@ function landCanvasFor(land) {
   return landCanvas;
 }
 
-export function drawFactions(ctx, terr, factions, land) {
+// Вигляд території: прозорість заливки, візерунок заливки, контур. Для фракцій і зон.
+export const FILL_KINDS = [
+  { id: 'solid', label: 'СУЦІЛЬНА' },
+  { id: 'hatch', label: 'ШТРИХ' },
+  { id: 'cross', label: 'СІТКА' },
+  { id: 'dots', label: 'КРАПКИ' },
+  { id: 'none', label: 'БЕЗ ЗАЛИВКИ' },
+];
+export const LINE_KINDS = [
+  { id: 'solid', label: 'СУЦІЛЬНИЙ' },
+  { id: 'dashed', label: 'ПУНКТИР' },
+  { id: 'dotted', label: 'КРАПКИ' },
+  { id: 'none', label: 'БЕЗ КОНТУРУ' },
+];
+export const FACTION_LOOK = { opacity: 35, fill: 'solid', line: 'solid', width: 3 };
+export const ZONE_LOOK = { opacity: 55, fill: 'hatch', line: 'dashed', width: 3 };
+const DASH = { solid: [], dashed: [16, 10], dotted: [1, 9] };
+
+const patterns = new Map();
+function patternFor(ctx, kind, color) {
+  const key = `${kind}|${color}`;
+  if (patterns.has(key)) return ctx.createPattern(patterns.get(key), 'repeat');
+  const n = 16;
+  const c = document.createElement('canvas');
+  c.width = n;
+  c.height = n;
+  const g = c.getContext('2d');
+  g.strokeStyle = color;
+  g.fillStyle = color;
+  g.lineWidth = 2.5;
+  g.lineCap = 'square';
+  const diag = (flip) => {
+    g.beginPath();
+    for (const o of [-n, 0, n]) {
+      if (flip) { g.moveTo(o, 0); g.lineTo(o + n, n); } else { g.moveTo(o, n); g.lineTo(o + n, 0); }
+    }
+    g.stroke();
+  };
+  if (kind === 'hatch' || kind === 'cross') diag(false);
+  if (kind === 'cross') diag(true);
+  if (kind === 'dots') {
+    g.beginPath();
+    g.arc(n / 2, n / 2, 2.6, 0, Math.PI * 2);
+    g.fill();
+  }
+  patterns.set(key, c);
+  return ctx.createPattern(c, 'repeat');
+}
+
+let mask = null;
+export function drawFactions(ctx, terr, factions, land, defaults = FACTION_LOOK) {
   if (!factions.length || !land) return;
   const byId = new Map(factions.map((f) => [f.id, f]));
   const present = new Set();
@@ -180,37 +267,47 @@ export function drawFactions(ctx, terr, factions, land) {
     overlay = document.createElement('canvas');
     overlay.width = W;
     overlay.height = H;
+    mask = document.createElement('canvas');
+    mask.width = W;
+    mask.height = H;
     small = document.createElement('canvas');
     small.width = TW;
     small.height = TH;
   }
   const o = overlay.getContext('2d');
+  const m = mask.getContext('2d');
+  const sctx = small.getContext('2d');
   o.globalCompositeOperation = 'source-over';
   o.clearRect(0, 0, W, H);
 
-  const sctx = small.getContext('2d');
-  const img = sctx.createImageData(TW, TH);
-  const rgb = new Map([...present].map((id) => [id, hexRgb(byId.get(id).color)]));
-  for (let i = 0; i < terr.length; i++) {
-    const c = rgb.get(terr[i]);
-    if (!c) continue;
-    img.data[i * 4] = c[0];
-    img.data[i * 4 + 1] = c[1];
-    img.data[i * 4 + 2] = c[2];
-    img.data[i * 4 + 3] = 90;
-  }
-  sctx.putImageData(img, 0, 0);
-  o.imageSmoothingEnabled = true;
-  o.drawImage(small, 0, 0, W, H);
-
-  o.lineCap = 'round';
-  o.lineJoin = 'round';
-  o.lineWidth = 3;
   for (const id of present) {
-    o.strokeStyle = byId.get(id).color;
-    o.beginPath();
-    contour(o, blurred(terr, id));
-    o.stroke();
+    const f = byId.get(id);
+    const st = { ...defaults, ...f.look };
+    // Заливка: маска території (м'які краї з растра) → колір або візерунок усередині маски.
+    if (st.fill !== 'none' && st.opacity > 0) {
+      const img = sctx.createImageData(TW, TH);
+      for (let i = 0; i < terr.length; i++) if (terr[i] === id) img.data[i * 4 + 3] = 255;
+      sctx.putImageData(img, 0, 0);
+      m.globalCompositeOperation = 'source-over';
+      m.clearRect(0, 0, W, H);
+      m.imageSmoothingEnabled = true;
+      m.drawImage(small, 0, 0, W, H);
+      m.globalCompositeOperation = 'source-in';
+      m.fillStyle = st.fill === 'solid' ? f.color : patternFor(m, st.fill, f.color);
+      m.fillRect(0, 0, W, H);
+      o.globalAlpha = Math.max(0, Math.min(100, st.opacity)) / 100;
+      o.drawImage(mask, 0, 0);
+      o.globalAlpha = 1;
+    }
+    if (st.line !== 'none' && st.width > 0) {
+      o.lineCap = 'round';
+      o.lineJoin = 'round';
+      o.lineWidth = st.width;
+      o.setLineDash(DASH[st.line] || []);
+      o.strokeStyle = f.color;
+      strokeLines(o, isoLines(blurred(terr, id), TW, TH, 0.5), TR, TR, 0.5, 0.5);
+      o.setLineDash([]);
+    }
   }
 
   o.globalCompositeOperation = 'destination-in';
@@ -425,11 +522,12 @@ export function drawBrush(ctx, x, y, r, color) {
 // Точка для назви — найглибша клітинка території на суші (найдальша від її краю, полюс
 // недосяжності): у підковоподібній території центр мас може випасти за межі або у воду.
 // Кеш за версією растра: під час руху миші не перераховуємо.
-let centersCache = { key: null, list: [] };
+const centersCache = new Map();
 
-export function factionCenters(terr, factions, land, version) {
+export function factionCenters(terr, factions, land, version, slot = 'factions') {
   const key = `${version}|${factions.map((f) => f.id).join(',')}`;
-  if (centersCache.key === key && centersCache.land === land?.data) return centersCache.list;
+  const hit = centersCache.get(slot);
+  if (hit && hit.key === key && hit.land === land?.data) return hit.list;
   const list = [];
   const INF = 1e9;
   const d = new Float32Array(TW * TH);
@@ -486,7 +584,7 @@ export function factionCenters(terr, factions, land, version) {
     if (best < 0) continue;
     list.push({ id: f.id, x: ((best % TW) + 0.5) * TR, y: (Math.floor(best / TW) + 0.5) * TR, r: (bv / 3) * TR });
   }
-  centersCache = { key, land: land?.data, list };
+  centersCache.set(slot, { key, land: land?.data, list });
   return list;
 }
 
@@ -560,78 +658,11 @@ export function drawCoastDash(ctx, land, color, dist = 22) {
   }
   const sx = W / GW;
   const sy = H / GH;
-  const T = dist / sx;
-  const pts = [];
-  const segs = [];
-  const at = new Map();
-  const key = (x, y) => `${x.toFixed(3)},${y.toFixed(3)}`;
-  const addPt = (x, y) => {
-    const k = key(x, y);
-    let id = at.get(k);
-    if (id === undefined) {
-      id = pts.length;
-      pts.push([x, y, []]);
-      at.set(k, id);
-    }
-    return id;
-  };
-  const lerp = (a, b) => (T - a) / (b - a);
-  for (let j = 0; j < GH - 1; j++) {
-    for (let i = 0; i < GW - 1; i++) {
-      const va = f[j * GW + i];
-      const vb = f[j * GW + i + 1];
-      const vc = f[(j + 1) * GW + i + 1];
-      const vd = f[(j + 1) * GW + i];
-      const c = (va >= T ? 8 : 0) | (vb >= T ? 4 : 0) | (vc >= T ? 2 : 0) | (vd >= T ? 1 : 0);
-      if (c === 0 || c === 15) continue;
-      const top = () => addPt(i + lerp(va, vb), j);
-      const right = () => addPt(i + 1, j + lerp(vb, vc));
-      const bottom = () => addPt(i + lerp(vd, vc), j + 1);
-      const left = () => addPt(i, j + lerp(va, vd));
-      const pairs = {
-        1: [[left, bottom]], 2: [[bottom, right]], 3: [[left, right]], 4: [[top, right]],
-        5: [[left, top], [bottom, right]], 6: [[top, bottom]], 7: [[left, top]], 8: [[left, top]],
-        9: [[top, bottom]], 10: [[left, bottom], [top, right]], 11: [[top, right]], 12: [[left, right]],
-        13: [[bottom, right]], 14: [[left, bottom]],
-      }[c];
-      for (const [p, q] of pairs) {
-        const a = p();
-        const b = q();
-        if (a === b) continue;
-        const s = segs.length;
-        segs.push([a, b]);
-        pts[a][2].push(s);
-        pts[b][2].push(s);
-      }
-    }
-  }
-  const used = new Uint8Array(segs.length);
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = 1.6;
   ctx.setLineDash([7, 6]);
   ctx.lineJoin = 'round';
-  for (let s0 = 0; s0 < segs.length; s0++) {
-    if (used[s0]) continue;
-    used[s0] = 1;
-    const line = [segs[s0][0], segs[s0][1]];
-    // вперед від кінця, потім назад від початку
-    for (const dir of [1, -1]) {
-      for (;;) {
-        const end = dir === 1 ? line[line.length - 1] : line[0];
-        const next = pts[end][2].find((s) => !used[s]);
-        if (next === undefined) break;
-        used[next] = 1;
-        const o = segs[next][0] === end ? segs[next][1] : segs[next][0];
-        if (dir === 1) line.push(o);
-        else line.unshift(o);
-      }
-    }
-    if (line.length < 4) continue;
-    ctx.beginPath();
-    ctx.moveTo(pts[line[0]][0] * sx, pts[line[0]][1] * sy);
-    for (let k = 1; k < line.length; k++) ctx.lineTo(pts[line[k]][0] * sx, pts[line[k]][1] * sy);
-    ctx.stroke();
-  }
+  strokeLines(ctx, isoLines(f, GW, GH, dist / sx), sx, sy, 0, 0, 4);
   ctx.restore();
 }
