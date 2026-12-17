@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SyncBadge } from '../../components/kit.jsx';
-import { BIOMES, PATTERNS, WORLD_PRESETS, patternCov } from '../../mapgen/biomes.js';
+import { BIOMES, PATTERNS, SYMBOLS, WORLD_PRESETS, patternCov } from '../../mapgen/biomes.js';
+import { DECOR, GRID_KINDS } from '../../mapgen/decor.js';
+import { drawSymbol } from '../../mapgen/symbols.js';
 import { FILL_KINDS, LABEL_KINDS, LINE_KINDS } from '../../mapgen/layers.js';
 import { SHAPES } from '../../mapgen/generate.js';
 import { rng, simplex } from '../../mapgen/noise.js';
@@ -15,10 +17,21 @@ function hexRgb(hex) {
   return [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16) || 0);
 }
 
-export function Swatch({ style, width = 40, height = 24 }) {
+export function Swatch({ style, width = 40, height = 24, mode = 'texture' }) {
   const ref = useRef(null);
   useEffect(() => {
     const c = ref.current;
+    if (mode !== 'texture') {
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.fillStyle = style.mid;
+      ctx.fillRect(0, 0, c.width, c.height);
+      if (mode === 'symbols' && style.symbol) {
+        ctx.lineCap = 'round';
+        drawSymbol(ctx, style.symbol, c.width / 2, c.height / 2, 7.5, { ink: style.ink, fill: style.hi }, 0.3);
+      }
+      return;
+    }
     const base = hexRgb(style.mid);
     const ink = hexRgb(style.ink);
     const ctx = c.getContext('2d');
@@ -32,7 +45,7 @@ export function Swatch({ style, width = 40, height = 24 }) {
       }
     }
     ctx.putImageData(img, 0, 0);
-  }, [style.mid, style.ink, style.pattern]);
+  }, [style.mid, style.ink, style.hi, style.pattern, style.symbol, mode]);
   return <canvas ref={ref} className="sw" width={width} height={height} aria-hidden="true" />;
 }
 
@@ -73,6 +86,12 @@ function BiomeEditor({ biome, style, overridden, onStyle, onRename, onBase, onRe
         </div>
       )}
       <div className="row">
+        <span className="lbl">ЗНАЧОК</span>
+        <select className="ss-select sm" value={style.symbol ?? ''} onChange={(e) => onStyle({ symbol: e.target.value || null })}>
+          {SYMBOLS.map((p) => <option key={p.id ?? ''} value={p.id ?? ''}>{p.label}</option>)}
+        </select>
+      </div>
+      <div className="row">
         <span className="lbl">ВІЗЕРУНОК</span>
         <select className="ss-select sm" value={style.pattern ?? ''} onChange={(e) => onStyle({ pattern: e.target.value || null })}>
           {PATTERNS.map((p) => <option key={p.id ?? ''} value={p.id ?? ''}>{p.label}</option>)}
@@ -97,12 +116,12 @@ function BiomeEditor({ biome, style, overridden, onStyle, onRename, onBase, onRe
   );
 }
 
-function BiomeRow({ biome, style, value, open, onToggle, onShare, editor }) {
+function BiomeRow({ marks, biome, style, value, open, onToggle, onShare, editor }) {
   return (
     <>
       <div className={`ss-biome${value > 0 ? ' on' : ''}${open ? ' open' : ''}`}>
         <button type="button" className="pick" onClick={onToggle} aria-expanded={open}>
-          <Swatch style={style} />
+          <Swatch style={style} mode={marks} />
           <span className="nm">{biome.label}</span>
         </button>
         <input type="range" min={0} max={100} step={1} value={value} onChange={(e) => onShare(biome.id, e.target.value)} aria-label={biome.label} />
@@ -124,7 +143,7 @@ function worldOf(shares) {
 }
 
 export function BiomesPanel({
-  seedText, setSeedText, applySeed, newSeed, shape, setShape, look, setLook, biomes, styleOf, overridden, shares, setShare, api,
+  seedText, setSeedText, applySeed, newSeed, shape, setShape, look, setLook, marks, biomes, styleOf, overridden, shares, setShare, api,
   setShares, reshuffle, bioTool, setBioTool, bioBrush, setBioBrush, brush, setBrush, clearPaint, hasPaint,
 }) {
   const [open, setOpen] = useState(null);
@@ -208,6 +227,7 @@ export function BiomesPanel({
             {list.map((b) => (
               <BiomeRow
                 key={b.id}
+                marks={marks}
                 biome={b}
                 style={styleOf(b.id)}
                 value={shares[b.id] || 0}
@@ -280,6 +300,143 @@ export function WaterPanel({ water, setWater, reset, changed }) {
 }
 
 // ---------------- ФРАКЦІЇ ----------------
+
+// ---------------- ОФОРМЛЕННЯ ----------------
+
+const CORNERS = [
+  { id: 'tl', label: 'ЛІВОРУЧ ЗГОРИ' },
+  { id: 'tr', label: 'ПРАВОРУЧ ЗГОРИ' },
+  { id: 'bl', label: 'ЛІВОРУЧ ЗНИЗУ' },
+  { id: 'br', label: 'ПРАВОРУЧ ЗНИЗУ' },
+];
+
+function Pick({ value, options, onChange, label }) {
+  return (
+    <select className="ss-select sm" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+      {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+    </select>
+  );
+}
+
+function Range({ label, value, min, max, onChange }) {
+  return (
+    <div className="row">
+      <span className="lbl">{label}</span>
+      <input type="range" min={min} max={max} step={1} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label={label} />
+      <span className="num v">{value}</span>
+    </div>
+  );
+}
+
+function Check({ label, checked, onChange }) {
+  return (
+    <label className="ss-colorf">
+      <input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>{label}</span>
+    </label>
+  );
+}
+
+export function DecorPanel({ decor: d, setDecor, reset }) {
+  const changed = Object.keys(DECOR).some((k) => d[k] !== DECOR[k]);
+  const lines = d.grid === 'dots' || d.grid === 'cross';
+  const cellLabels = d.grid !== 'tri';
+  return (
+    <>
+      <div className="ss-biome-group">
+        <div className="gh">БІОМИ</div>
+        <div className="ss-mapgen-pad">
+          <div className="row">
+            <span className="lbl">ЗАЛИВКА</span>
+            <Pick label="ЗАЛИВКА" value={d.fill} onChange={(v) => setDecor({ fill: v })} options={[{ id: 'height', label: 'ЗА ВИСОТОЮ' }, { id: 'biome', label: 'ЗА БІОМОМ' }]} />
+          </div>
+          <div className="row">
+            <span className="lbl">ПОЗНАЧЕННЯ</span>
+            <Pick label="ПОЗНАЧЕННЯ" value={d.marks} onChange={(v) => setDecor({ marks: v })} options={[{ id: 'symbols', label: 'ЗНАЧКИ' }, { id: 'texture', label: 'ВІЗЕРУНКИ' }, { id: 'none', label: 'БЕЗ ПОЗНАЧЕНЬ' }]} />
+          </div>
+          {(d.marks === 'symbols' || d.mountains) && (
+            <>
+              <Range label="РОЗМІР" value={d.size} min={60} max={200} onChange={(v) => setDecor({ size: v })} />
+              <Range label="ЩІЛЬНІСТЬ" value={d.density} min={30} max={250} onChange={(v) => setDecor({ density: v })} />
+            </>
+          )}
+          <Check label="ЗНАЧКИ ГІР" checked={d.mountains} onChange={(v) => setDecor({ mountains: v })} />
+          <Check label="МЕЖІ БІОМІВ" checked={d.edges} onChange={(v) => setDecor({ edges: v })} />
+        </div>
+      </div>
+      <div className="ss-biome-group">
+        <div className="gh">СІТКА</div>
+        <div className="ss-mapgen-pad">
+          <div className="row">
+            <span className="lbl">ТИП</span>
+            <Pick label="ТИП" value={d.grid} onChange={(v) => setDecor({ grid: v })} options={GRID_KINDS} />
+          </div>
+          {d.grid !== 'none' && (
+            <>
+              <Range label="КЛІТИНОК" value={d.cells} min={4} max={40} onChange={(v) => setDecor({ cells: v })} />
+              <Range label="ПРОЗОРІСТЬ" value={100 - d.gridAlpha} min={0} max={95} onChange={(v) => setDecor({ gridAlpha: 100 - v })} />
+              {!lines && (
+                <div className="row">
+                  <span className="lbl">ЛІНІЯ</span>
+                  <Pick label="ЛІНІЯ" value={d.gridLine} onChange={(v) => setDecor({ gridLine: v })} options={[{ id: 'solid', label: 'СУЦІЛЬНА' }, { id: 'dashed', label: 'ПУНКТИР' }, { id: 'dotted', label: 'КРАПКИ' }]} />
+                </div>
+              )}
+              <div className="row">
+                <span className="lbl">ПІДПИСИ</span>
+                <Pick
+                  label="ПІДПИСИ"
+                  value={!cellLabels && d.gridLabels === 'cell' ? 'edge' : d.gridLabels}
+                  onChange={(v) => setDecor({ gridLabels: v })}
+                  options={[{ id: 'none', label: 'БЕЗ ПІДПИСІВ' }, { id: 'edge', label: 'ПО КРАЯХ' }, ...(cellLabels ? [{ id: 'cell', label: 'У КЛІТИНКАХ' }] : [])]}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="ss-biome-group">
+        <div className="gh">ЕЛЕМЕНТИ МАПИ</div>
+        <div className="ss-mapgen-pad">
+          <Check label="РАМКА" checked={d.frame} onChange={(v) => setDecor({ frame: v })} />
+          <div className="row chk">
+            <Check label="НАЗВА" checked={d.title} onChange={(v) => setDecor({ title: v })} />
+            <Pick label="НАЗВА" value={d.titlePos} onChange={(v) => setDecor({ titlePos: v })} options={[{ id: 'top', label: 'ЗГОРИ' }, { id: 'bottom', label: 'ЗНИЗУ' }]} />
+          </div>
+          <div className="row chk">
+            <Check label="ЛЕГЕНДА" checked={d.legend} onChange={(v) => setDecor({ legend: v })} />
+            <Pick label="ЛЕГЕНДА" value={d.legendPos} onChange={(v) => setDecor({ legendPos: v })} options={CORNERS} />
+          </div>
+          <div className="row chk">
+            <Check label="МАСШТАБ" checked={d.scale} onChange={(v) => setDecor({ scale: v })} />
+            <Pick label="МАСШТАБ" value={d.scalePos} onChange={(v) => setDecor({ scalePos: v })} options={CORNERS} />
+          </div>
+          {d.scale && (
+            <div className="row">
+              <span className="lbl">ШИРИНА, КМ</span>
+              <input
+                className="ss-input sm num"
+                type="number"
+                min={1}
+                value={d.km}
+                onChange={(e) => setDecor({ km: Math.max(0, Number(e.target.value) || 0) })}
+                aria-label="ШИРИНА, КМ"
+              />
+            </div>
+          )}
+          <div className="row chk">
+            <Check label="КОМПАС" checked={d.compass} onChange={(v) => setDecor({ compass: v })} />
+            <Pick label="КОМПАС" value={d.compassPos} onChange={(v) => setDecor({ compassPos: v })} options={CORNERS} />
+          </div>
+        </div>
+      </div>
+      {changed && (
+        <div className="ss-mapgen-foot">
+          <button type="button" className="btn-ghost" onClick={reset}>СКИНУТИ</button>
+        </div>
+      )}
+    </>
+  );
+}
 
 export function ReliefPanel({ tool, setTool, brush, setBrush, power, setPower, hasEdits, clear, oldRelief, upgrade }) {
   const tools = [

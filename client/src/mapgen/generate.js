@@ -8,7 +8,7 @@
 //    (ціна на біом підбирається ітеративно), межі клітинок викривлені шумом.
 // 4. Растр W×H: смуги висот, колір біому, візерунок, вода, лінія берега.
 
-import { VEG_PATTERNS, patternCov } from './biomes.js';
+import { SYMBOL_BY_ID, VEG_PATTERNS, hash2, patternCov } from './biomes.js';
 import { fbm, rng, simplex } from './noise.js';
 
 // Версія генератора, з якою збережено мапу (data.gen). Якщо алгоритм рельєфу зміниться,
@@ -709,6 +709,13 @@ export function render(T, biomes, pal, defs) {
     })
     : defs.map((b) => rampFor(pal, b));
   const lvl = flat ? new Uint8Array(W * H) : null; // смуга висоти/глибини для ізоліній
+  // pal.marks: 'texture' — растрові візерунки; 'symbols'/'none' — без них (значки малює клієнт).
+  const texture = !pal.marks || pal.marks === 'texture';
+  // pal.fill 'biome': суша кольору біому з тінями схилів замість смуг висоти.
+  const byBiome = !flat && pal.fill === 'biome';
+  const flatCol = byBiome ? defs.map((b) => pal.biomes[b.id].mid) : null;
+  const shade = byBiome ? hillshade(T) : null;
+  const bix = pal.edges ? new Uint8Array(W * H).fill(255) : null;
   const inks = defs.map((b) => pal.biomes[b.id].ink);
   const veg = defs.map((b) => VEG_PATTERNS.has(b.pattern));
   const crackNoise = simplex(rng((T.seed + 5) >>> 0));
@@ -762,10 +769,16 @@ export function render(T, biomes, pal, defs) {
           let band = 0;
           while (band < BANDS.length && h > BANDS[band]) band++;
           const bi = biomes.biomeAt(x, y);
+          if (bix) bix[p] = bi;
           col = ramps[bi][band];
+          if (byBiome) {
+            const sv = shade[i00] * w00 + shade[i10] * w10 + shade[i01] * w01 + shade[i11] * w11;
+            const base = flatCol[bi];
+            col = sv > 0 ? mix(base, [255, 255, 255], sv * 0.35) : mix(base, [0, 0, 0], -sv * 0.3);
+          }
           const b = defs[bi];
           if (lvl) lvl[p] = 1 + band;
-          else if (b.pattern && (!veg[bi] || band <= VEG_MAX_BAND)) {
+          else if (texture && b.pattern && (!veg[bi] || band <= VEG_MAX_BAND)) {
             const cov = patternCov(b.pattern, x, y, crackNoise);
             if (cov > 0) col = mix(col, inks[bi], cov * 0.85);
           }
@@ -798,6 +811,26 @@ export function render(T, biomes, pal, defs) {
     }
   }
 
+  // Межі біомів: тонка лінія там, де сусідній піксель суші належить іншому біому.
+  if (bix) {
+    const ec = pal.edgeColor || pal.coast;
+    for (let y = 0; y < H - 1; y++) {
+      for (let x = 0; x < W - 1; x++) {
+        const p = y * W + x;
+        const a = bix[p];
+        if (a === 255) continue;
+        const r = bix[p + 1];
+        const d = bix[p + W];
+        if ((r !== 255 && r !== a) || (d !== 255 && d !== a)) {
+          const o = p * 4;
+          px[o] = px[o] + (ec[0] - px[o]) * 0.6;
+          px[o + 1] = px[o + 1] + (ec[1] - px[o + 1]) * 0.6;
+          px[o + 2] = px[o + 2] + (ec[2] - px[o + 2]) * 0.6;
+        }
+      }
+    }
+  }
+
   // Лінія берега: водний піксель поруч із сушею.
   for (let y = 1; y < H - 1; y++) {
     for (let x = 1; x < W - 1; x++) {
@@ -812,6 +845,133 @@ export function render(T, biomes, pal, defs) {
     }
   }
   return px;
+}
+
+// Тінь схилів на грубій сітці (-1..1), світло з північного заходу.
+function hillshade(T) {
+  const { e, R } = T;
+  const out = new Float32Array(N);
+  const k = 16 / R;
+  const D = 2;
+  for (let y = D; y < GH - D; y++) {
+    for (let x = D; x < GW - D; x++) {
+      const i = y * GW + x;
+      const v = (e[i - D * GW - D] + e[i - D] + e[i - D * GW] - e[i + D * GW + D] - e[i + D] - e[i + D * GW]) * k * 0.5;
+      out[i] = v < -1 ? -1 : v > 1 ? 1 : v;
+    }
+  }
+  return out;
+}
+
+// Розстановка значків біомів і гір. Повертає Float32Array по 5 чисел на значок:
+// x, y, номер біому (-1 — гора), радіус, варіант 0..1 (для гори — відносна висота).
+// Значки не стають на межу біому, берег, річку і не накладаються один на одного.
+function placeMarks(T, biomes, defs, riv, o) {
+  const { e, sea, R, ocean, lake } = T;
+  const size = o.size ?? 1;
+  const dens = o.density ?? 1;
+  const blocked = new Uint8Array(N);
+  for (const r of riv) {
+    for (let n = 0; n < r.x.length; n++) {
+      const cx = (r.x[n] / S) | 0;
+      const cy = (r.y[n] / S) | 0;
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const xx = cx + dx;
+          const yy = cy + dy;
+          if (xx >= 0 && yy >= 0 && xx < GW && yy < GH) blocked[yy * GW + xx] = 1;
+        }
+      }
+    }
+  }
+  const hAt = (px, py) => {
+    const x = (px / S) | 0;
+    const y = (py / S) | 0;
+    if (x < 1 || y < 1 || x >= GW - 1 || y >= GH - 1) return -1;
+    const i = y * GW + x;
+    if (ocean[i] || lake[i] || blocked[i] || e[i] <= sea) return -1;
+    return (e[i] - sea) / R;
+  };
+  const MTN = BANDS[6];
+  const out = [];
+  const B = 32;
+  const BW = Math.ceil(W / B);
+  const bucket = new Map();
+  const free = (x, y, r) => {
+    const bx = (x / B) | 0;
+    const by = (y / B) | 0;
+    for (let j = by - 1; j <= by + 1; j++) {
+      for (let i = bx - 1; i <= bx + 1; i++) {
+        const l = bucket.get(j * BW + i);
+        if (!l) continue;
+        for (let k = 0; k < l.length; k += 3) {
+          const dx = l[k] - x;
+          const dy = l[k + 1] - y;
+          const m = r + l[k + 2];
+          if (dx * dx + dy * dy < m * m) return false;
+        }
+      }
+    }
+    return true;
+  };
+  const take = (x, y, r) => {
+    const key = ((x / B) | 0) + ((y / B) | 0) * BW;
+    if (!bucket.has(key)) bucket.set(key, []);
+    bucket.get(key).push(x, y, r);
+  };
+  const STEP = 6;
+  const cands = [];
+  for (let j = 0; j < H / STEP; j++) {
+    for (let i = 0; i < W / STEP; i++) cands.push([i, j, hash2(i, j, T.seed + 3)]);
+  }
+  cands.sort((a, b) => a[2] - b[2]);
+  const RING = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]];
+  // Спершу гори: вони більші й задають рисунок хребтів.
+  if (o.mountains) {
+    for (const [i, j] of cands) {
+      const x = (i + 0.15 + 0.7 * hash2(i, j, T.seed + 4)) * STEP;
+      const y = (j + 0.15 + 0.7 * hash2(i, j, T.seed + 5)) * STEP;
+      const h = hAt(x, y);
+      if (h < MTN) continue;
+      const t = Math.min(1, (h - MTN) / (1 - MTN));
+      const r = (7 + 7 * t) * size;
+      if (hAt(x - r, y) < MTN * 0.85 || hAt(x + r, y) < MTN * 0.85) continue;
+      const gap = (r * 0.95) / Math.sqrt(dens);
+      if (!free(x, y, gap)) continue;
+      take(x, y, gap);
+      out.push(x, y, -1, r, t);
+    }
+  }
+  if (o.symbols) {
+    const meta = defs.map((d) => (d.symbol ? SYMBOL_BY_ID[d.symbol] : null));
+    for (const [i, j] of cands) {
+      const x = (i + 0.15 + 0.7 * hash2(i, j, T.seed + 6)) * STEP;
+      const y = (j + 0.15 + 0.7 * hash2(i, j, T.seed + 7)) * STEP;
+      const h = hAt(x, y);
+      if (h < 0) continue;
+      const bi = biomes.biomeAt(x | 0, y | 0);
+      const m = meta[bi];
+      if (!m) continue;
+      if (h > MTN && (m.veg || o.mountains)) continue;
+      const r = m.r * size;
+      const gap = (r * m.gap) / 2 / Math.sqrt(dens);
+      let ok = true;
+      for (const [dx, dy] of RING) {
+        const sx = x + dx * r * 1.3;
+        const sy = y + dy * r * 1.3;
+        if (hAt(sx, sy) < 0 || biomes.biomeAt(sx | 0, sy | 0) !== bi) { ok = false; break; }
+      }
+      if (!ok || !free(x, y, gap)) continue;
+      take(x, y, gap);
+      out.push(x, y, bi, r, hash2(i, j, T.seed + 8));
+    }
+  }
+  // Порядок малювання — згори донизу, щоб нижні значки перекривали верхні.
+  const n = out.length / 5;
+  const idx = Array.from({ length: n }, (_, k) => k).sort((a, b) => out[a * 5 + 1] - out[b * 5 + 1]);
+  const res = new Float32Array(out.length);
+  idx.forEach((k, m) => { for (let q = 0; q < 5; q++) res[m * 5 + q] = out[k * 5 + q]; });
+  return res;
 }
 
 // Маска суші на грубій сітці (1 — суша): обрізає шар фракцій по берегу.
@@ -849,11 +1009,14 @@ function withPaint(base, paint, defs, seed) {
 }
 
 // defs — біоми в порядку списку: { id, t, m, hw, rain, pattern, peaks }; pal.biomes — кольори за id.
-// opts.biomeSeed — інше розміщення біомів на тому самому рельєфі; opts.paint — ручні мазки.
+// opts.biomeSeed — інше розміщення біомів на тому самому рельєфі; opts.paint — ручні мазки;
+// opts.marks — { symbols, mountains, size, density }: розставити значки.
 export function generate(T, shares, pal, defs, opts = {}) {
   const bseed = Number.isFinite(opts.biomeSeed) ? opts.biomeSeed >>> 0 : T.seed;
   const biomes = withPaint(assignBiomes(bseed, T, shares, defs), opts.paint, defs, T.seed);
   const riv = rivers(T, biomes.biomeAt, simplex(rng((T.seed + 9) >>> 0)), defs);
   const pixels = render(T, biomes, pal, defs);
-  return { pixels, rivers: riv, actual: biomes.actual, land: landMask(T), GW, GH };
+  const mk = opts.marks || {};
+  const marks = mk.symbols || mk.mountains ? placeMarks(T, biomes, defs, riv, mk) : new Float32Array(0);
+  return { pixels, rivers: riv, actual: biomes.actual, land: landMask(T), GW, GH, marks };
 }

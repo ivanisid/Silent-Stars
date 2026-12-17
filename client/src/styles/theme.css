@@ -2085,7 +2085,9 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 .ss-mapgen .colors { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
 .ss-colorf { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: 1px; color: var(--text-dim); cursor: pointer; }
 .ss-colorf input[type='color'], .ss-faction input[type='color'] { width: 34px; height: 24px; padding: 0 2px; flex: none; background: var(--input-bg); border: 1px solid var(--input-border); cursor: pointer; }
-.ss-colorf input[type='checkbox'] { width: 16px; height: 16px; margin: 4px 9px; accent-color: var(--accent); }
+.ss-colorf input[type='checkbox'] { width: 16px; height: 16px; margin: 4px 9px; accent-color: var(--accent); flex: none; }
+.ss-mapgen-pad .row.chk { grid-template-columns: max-content minmax(0, 1fr); }
+.ss-mapgen-pad .row.chk > .ss-colorf { min-width: 118px; }
 .ss-mapgen .acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .ss-mapgen-foot { padding: 6px 14px 12px; }
 .ss-mapgen-foot .btn-ghost { width: 100%; }

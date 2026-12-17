@@ -225,7 +225,7 @@ export const ZONE_LOOK = { opacity: 55, fill: 'hatch', line: 'dashed', width: 3 
 const DASH = { solid: [], dashed: [16, 10], dotted: [1, 9] };
 
 const patterns = new Map();
-function patternFor(ctx, kind, color) {
+export function patternFor(ctx, kind, color) {
   const key = `${kind}|${color}`;
   if (patterns.has(key)) return ctx.createPattern(patterns.get(key), 'repeat');
   const n = 16;

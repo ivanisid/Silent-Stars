@@ -4,11 +4,13 @@ import { Msg, Panel, useConfirm } from '../components/kit.jsx';
 import { BIOMES, DEFAULT_SHARES } from '../mapgen/biomes.js';
 import { EDIT_H, EDIT_W, GEN_VERSION, H, W } from '../mapgen/generate.js';
 import {
-  FACTION_LOOK, ZONE_LOOK, clearFaction, decodeTerr, drawBrush, drawCoastDash, drawShapeDraft, fillPolygon, drawFactionNames, drawFactions, drawGrid, drawLabels, drawRivers, encodeTerr,
+  FACTION_LOOK, ZONE_LOOK, clearFaction, decodeTerr, drawBrush, drawCoastDash, drawShapeDraft, fillPolygon, drawFactionNames, drawFactions, drawLabels, drawRivers, encodeTerr,
   factionCenters, hitLabel, paintStroke,
 } from '../mapgen/layers.js';
 import { makeZip } from '../mapgen/zip.js';
-import { BiomesPanel, FactionsPanel, ReliefPanel, LabelsPanel, MapsBar, WATER_KEYS, WaterPanel } from './gmmap/panels.jsx';
+import { DECOR, drawCompass, drawFrame, drawGridX, drawLegend, drawScale, drawTitle } from '../mapgen/decor.js';
+import { drawMarks } from '../mapgen/symbols.js';
+import { BiomesPanel, DecorPanel, FactionsPanel, ReliefPanel, LabelsPanel, MapsBar, WATER_KEYS, WaterPanel } from './gmmap/panels.jsx';
 
 // ГМ-панель → МАПИ: генератор континентів і редактор шарів.
 // Рельєф, біоми й вода рахуються у воркері (mapgen/worker.js) → базовий растр + річки.
@@ -17,7 +19,10 @@ import { BiomesPanel, FactionsPanel, ReliefPanel, LabelsPanel, MapsBar, WATER_KE
 // Біоми можна перемішати (biomeSeed) і домалювати пензлем (растр bio + paintIds).
 // Території — пензель, ласо, полігон. РЕЛЬЄФ — пензель висот (растр height, кроки R/40);
 // state.gen — версія алгоритму висот (1 лишається для старих мап до ОНОВИТИ РЕЛЬЄФ).
-// ЕКСПОРТ ШАРІВ — ZIP: рельєф, прозорі PNG фракцій, зон і позначок, map.json.
+// ОФОРМЛЕННЯ (state.decor): заливка суші за висотою чи біомом, значки біомів і гір
+// (розставляє воркер, малює mapgen/symbols.js), межі біомів, сітка різних типів із підписами,
+// рамка, назва, легенда, масштаб, компас (mapgen/decor.js).
+// ЕКСПОРТ ШАРІВ — ZIP: рельєф, прозорі PNG фракцій, зон, позначок і оформлення, map.json.
 //
 // Мапа — це дані, а не картинка: seed і параметри генератора, кольори/візерунки біомів,
 // власні біоми, вода, фракції, растр територій, позначки. Вони зберігаються в gm_maps
@@ -32,7 +37,7 @@ import { BiomesPanel, FactionsPanel, ReliefPanel, LabelsPanel, MapsBar, WATER_KE
 // Типові кольори — змінні --map-* з theme.css. Частки біомів завжди в сумі 100.
 
 const STORE = 'ss-mapgen';
-const EDIT_KEYS = ['seed', 'shape', 'gen', 'look', 'shares', 'styles', 'custom', 'water', 'factions', 'zones', 'labels', 'biomeSeed', 'paintIds'];
+const EDIT_KEYS = ['seed', 'shape', 'gen', 'look', 'shares', 'styles', 'custom', 'water', 'factions', 'zones', 'labels', 'biomeSeed', 'paintIds', 'decor'];
 const pickEdit = (s) => Object.fromEntries(EDIT_KEYS.map((k) => [k, s[k]]));
 const HISTORY_MAX = 100;
 const MERGE_MS = 700;
@@ -115,7 +120,7 @@ function readLook(look) {
     const c = { lo: v('lo') || hi, mid: v('mid') || hi, hi, ink: v('ink') || '#000000', peak: v('peak') || hi };
     biomes[b.id] = {
       lo: tone(c.lo, t), mid: tone(c.mid, t), hi: tone(c.hi, t), ink: tone(c.ink, t, true), peak: tone(c.peak, t),
-      pattern: b.pattern, peaks: !!b.peaks,
+      pattern: b.pattern, symbol: b.symbol, peaks: !!b.peaks,
     };
   }
   return {
@@ -138,6 +143,47 @@ function readLook(look) {
   };
 }
 
+// Кольори значка гори зі стилю мапи; у простих стилях — заливка суші й колір ізоліній.
+function mountainColors(look) {
+  if (look.flat) {
+    const ink = toHex(look.ink);
+    return { light: look.flat.land, shade: rgbHex(mixRgb(hexRgb(look.flat.land), hexRgb(ink), 0.35)), ink };
+  }
+  return { light: look.mtn[0], shade: look.mtn[2], ink: look.mtn[4] };
+}
+
+const mixRgb = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+
+// Як біом виглядає на мапі: колір суші (у простих стилях — домішка біому до заливки суші),
+// колір і світла заливка значка.
+function biomeFace(look, s) {
+  if (!look.flat) return { mid: s.mid, ink: s.ink, fill: s.hi };
+  const mid = rgbHex(mixRgb(hexRgb(look.flat.land), hexRgb(s.mid), look.flat.biome));
+  return { mid, ink: toHex(look.ink), fill: mid };
+}
+
+// Рядки легенди: біоми на мапі (за часткою), гори, видимі фракції й зони з назвою.
+function legendItems(L, want, actual) {
+  const d = L.state.decor;
+  const out = [];
+  L.biomes
+    .filter((b) => (actual[b.id] || 0) >= 0.5 || L.state.paintIds.includes(b.id))
+    .sort((a, b) => (actual[b.id] || 0) - (actual[a.id] || 0))
+    .forEach((b) => {
+      const s = L.styleOf(b.id);
+      const f = biomeFace(L.look, s);
+      out.push({ kind: 'biome', label: b.label, ...f, symbol: s.symbol, pattern: L.look.flat ? null : s.pattern });
+    });
+  if (d.mountains) out.push({ kind: 'mtn', label: 'ГОРИ', mid: L.look.flat ? L.look.flat.land : L.look.mtn[1], mtn: mountainColors(L.look) });
+  const areas = (list, def) => list.filter((f) => f.name.trim()).forEach((f) => {
+    const st = { ...def, ...f.look };
+    out.push({ kind: 'area', label: f.name.trim(), color: f.color, fill: st.fill, line: st.line, opacity: st.opacity });
+  });
+  if (want('factions')) areas(L.state.factions, FACTION_LOOK);
+  if (want('zones')) areas(L.state.zones, ZONE_LOOK);
+  return out;
+}
+
 function blankState() {
   return {
     seed: Math.floor(Math.random() * 1e9),
@@ -153,7 +199,8 @@ function blankState() {
     labels: [],
     biomeSeed: null,
     paintIds: [],
-    show: { factions: true, zones: true, labels: true },
+    decor: { ...DECOR },
+    show: { factions: true, zones: true, labels: true, decor: true },
   };
 }
 
@@ -164,6 +211,7 @@ function fromData(d) {
   // Мапи без версії збережені першим генератором висот.
   const state = { ...base, gen: 1, show: { ...base.show, ...d.show } };
   for (const k of EDIT_KEYS) if (d[k] != null) state[k] = d[k];
+  state.decor = { ...DECOR, ...d.decor };
   return { state, terr: decodeRas(d) };
 }
 
@@ -291,6 +339,8 @@ export default function GmMapSection() {
   const hist = useRef({ past: [], future: [], last: null, lastAt: 0, barrier: false, restoring: false });
   const bioPaintingRef = useRef(false);
   const gridRef = useRef(null);
+  const marksRef = useRef(null); // кольори значків до запиту воркера: { id, kinds, mtn }
+  const actualRef = useRef({});
   const draftRef = useRef({ pts: [], kind: null });
 
   // ---------- біоми й вода ----------
@@ -378,7 +428,7 @@ export default function GmMapSection() {
   // ---------- малювання ----------
 
   const live = useRef({});
-  live.current = { state, selected, tab, tool, erase, brush, active, zoneActive, bioTool, bioBrush, water, look, terrTick, bioTick, heightTick, meta };
+  live.current = { biomes, styleOf, state, selected, tab, tool, erase, brush, active, zoneActive, bioTool, bioBrush, water, look, terrTick, bioTick, heightTick, meta };
 
   const compose = useCallback((ctx, exportMode = false) => {
     const L = live.current;
@@ -386,10 +436,10 @@ export default function GmMapSection() {
     const layers = exportMode === true ? null : exportMode;
     const want = (k) => (layers ? layers.includes(k) : L.state.show[k]);
     const ras = terrRef.current;
-    if (!layers || layers.includes('base')) {
-      ctx.drawImage(baseRef.current, 0, 0);
-      drawGrid(ctx, L.look.grid);
-    }
+    const d = L.state.decor;
+    const dc = { ink: L.look.ink, halo: L.look.halo, grid: L.look.grid, fonts: L.look.fonts };
+    if (!layers || layers.includes('base')) ctx.drawImage(baseRef.current, 0, 0);
+    if (want('decor')) drawGridX(ctx, d, dc, 'lines');
     if (want('factions')) drawFactions(ctx, ras.factions, L.state.factions, landRef.current, FACTION_LOOK);
     if (want('zones')) drawFactions(ctx, ras.zones, L.state.zones, landRef.current, ZONE_LOOK);
     const halo = L.look.halo;
@@ -407,6 +457,14 @@ export default function GmMapSection() {
       if (!exportMode) boxesRef.current = boxes;
     } else if (!exportMode) {
       boxesRef.current = [];
+    }
+    if (want('decor')) {
+      if (d.frame) drawFrame(ctx, dc);
+      drawGridX(ctx, d, dc, 'labels');
+      if (d.title) drawTitle(ctx, L.meta.title, d, dc);
+      if (d.legend) drawLegend(ctx, legendItems(L, want, actualRef.current), d, dc, 'ЛЕГЕНДА');
+      if (d.scale) drawScale(ctx, d, dc);
+      if (d.compass) drawCompass(ctx, d, dc);
     }
     const h = hoverRef.current;
     const territory = L.tab === 'factions' || L.tab === 'zones';
@@ -468,6 +526,9 @@ export default function GmMapSection() {
         bctx.putImageData(new ImageData(res.pixels, res.W, res.H), 0, 0);
         drawRivers(bctx, res.rivers, live.current.water.river);
         drawCoastDash(bctx, { data: res.land, GW: res.GW, GH: res.GH }, live.current.look.coastDash);
+        const mk = marksRef.current;
+        if (mk && mk.id === res.id) drawMarks(bctx, res.marks, mk.kinds, mk.mtn);
+        actualRef.current = res.actual || {};
         baseRef.current = base;
         landRef.current = { data: res.land, GW: res.GW, GH: res.GH };
         gridRef.current = res.grid;
@@ -489,7 +550,8 @@ export default function GmMapSection() {
     };
   }, [post, redraw]);
 
-  const genKey = JSON.stringify([state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water, state.biomeSeed, state.paintIds, bioTick, state.gen, heightTick]);
+  const genKey = JSON.stringify([state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water, state.biomeSeed, state.paintIds, bioTick, state.gen, heightTick,
+    state.decor.fill, state.decor.marks, state.decor.edges, state.decor.mountains, state.decor.size, state.decor.density]);
   useEffect(() => {
     const t = setTimeout(() => {
       const pal = {
@@ -505,17 +567,30 @@ export default function GmMapSection() {
           seaContour: look.flat.seaContour && hexRgb(look.flat.seaContour),
         },
         biomes: {},
+        fill: state.decor.fill,
+        marks: state.decor.marks,
+        edges: state.decor.edges,
       };
       const defs = biomes.map((b) => {
         const s = styleOf(b.id);
         pal.biomes[b.id] = { lo: hexRgb(s.lo), mid: hexRgb(s.mid), hi: hexRgb(s.hi), ink: hexRgb(s.ink), peak: hexRgb(s.peak || s.hi) };
-        return { id: b.id, t: b.t, m: b.m, hw: b.hw, rain: b.rain, pattern: s.pattern, peaks: s.peaks };
+        return { id: b.id, t: b.t, m: b.m, hw: b.hw, rain: b.rain, pattern: s.pattern, peaks: s.peaks, symbol: s.symbol || null };
       });
       reqId.current += 1;
+      const d = state.decor;
+      marksRef.current = {
+        id: reqId.current,
+        kinds: biomes.map((b) => {
+          const s = styleOf(b.id);
+          return { symbol: s.symbol, ...biomeFace(look, s) };
+        }),
+        mtn: mountainColors(look),
+      };
+      const marks = { symbols: d.marks === 'symbols', mountains: d.mountains, size: d.size / 100, density: d.density / 100 };
       const paint = { raster: terrRef.current.bio.slice(), ids: state.paintIds };
       post({
         id: reqId.current, seed: state.seed, shape: state.shape, gen: state.gen, edits: terrRef.current.height.slice(), hkey: heightTick,
-        shares: state.shares, pal, defs, biomeSeed: state.biomeSeed, paint,
+        shares: state.shares, pal, defs, biomeSeed: state.biomeSeed, paint, marks,
       });
     }, bioPaintingRef.current ? 0 : 250);
     return () => clearTimeout(t);
@@ -523,7 +598,7 @@ export default function GmMapSection() {
 
   useEffect(() => {
     redraw();
-  }, [state.factions, state.zones, state.labels, state.show, selected, terrTick, fontTick, tab, brush, bioTool, redraw]);
+  }, [state.factions, state.zones, state.labels, state.show, state.decor, meta.title, selected, terrTick, fontTick, tab, brush, bioTool, redraw]);
 
   useEffect(() => {
     if (!document.fonts) return;
@@ -542,7 +617,7 @@ export default function GmMapSection() {
 
   const editDeps = [
     state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water,
-    state.factions, state.zones, state.labels, state.biomeSeed, state.paintIds, state.gen, terrTick, bioTick, heightTick,
+    state.factions, state.zones, state.labels, state.biomeSeed, state.paintIds, state.gen, state.decor, terrTick, bioTick, heightTick,
   ];
   useEffect(() => {
     const h = hist.current;
@@ -1108,7 +1183,7 @@ export default function GmMapSection() {
     };
     const bytes = async (blob) => new Uint8Array(await blob.arrayBuffer());
     const files = [];
-    for (const [name, layer] of [['1-relief.png', 'base'], ['2-factions.png', 'factions'], ['3-zones.png', 'zones'], ['4-labels.png', 'labels']]) {
+    for (const [name, layer] of [['1-relief.png', 'base'], ['2-factions.png', 'factions'], ['3-zones.png', 'zones'], ['4-labels.png', 'labels'], ['5-decor.png', 'decor']]) {
       files.push({ name, data: await bytes(await png([layer])) });
     }
     const json = JSON.stringify({ title: meta.title, ...toData(state, terrRef.current) });
@@ -1126,6 +1201,7 @@ export default function GmMapSection() {
     { id: 'factions', label: 'ФРАКЦІЇ' },
     { id: 'zones', label: 'ЗОНИ' },
     { id: 'labels', label: 'ПОЗНАЧКИ' },
+    { id: 'decor', label: 'ОФОРМЛЕННЯ' },
   ];
   const interactive = tab === 'factions' || tab === 'zones' || tab === 'labels' || tab === 'relief' || (tab === 'biomes' && bioTool !== 'off');
 
@@ -1165,6 +1241,7 @@ export default function GmMapSection() {
               setShape={(v) => setState((s) => ({ ...s, shape: v }))}
               look={state.look}
               setLook={setLook}
+              marks={state.decor.marks}
               biomes={biomes}
               styleOf={styleOf}
               overridden={overridden}
@@ -1237,6 +1314,13 @@ export default function GmMapSection() {
               addLabel="+ ЗОНА"
             />
           )}
+          {tab === 'decor' && (
+            <DecorPanel
+              decor={state.decor}
+              setDecor={(patch) => setState((s) => ({ ...s, decor: { ...s.decor, ...patch } }))}
+              reset={() => setState((s) => ({ ...s, decor: { ...DECOR } }))}
+            />
+          )}
           {tab === 'labels' && (
             <LabelsPanel labels={state.labels} kind={kind} setKind={setKind} selected={selected} setSelected={setSelected} api={labelApi} />
           )}
@@ -1249,6 +1333,7 @@ export default function GmMapSection() {
               <button type="button" className={state.show.factions ? 'on' : ''} onClick={() => toggle('factions')}>ФРАКЦІЇ</button>
               <button type="button" className={state.show.zones ? 'on' : ''} onClick={() => toggle('zones')}>ЗОНИ</button>
               <button type="button" className={state.show.labels ? 'on' : ''} onClick={() => toggle('labels')}>ПОЗНАЧКИ</button>
+              <button type="button" className={state.show.decor ? 'on' : ''} onClick={() => toggle('decor')}>ОФОРМЛЕННЯ</button>
             </div>
             <button type="button" className="btn" onClick={download} disabled={busy}>ЕКСПОРТ PNG</button>
             <button type="button" className="btn-ghost" onClick={downloadLayers} disabled={busy}>ЕКСПОРТ ШАРІВ</button>
