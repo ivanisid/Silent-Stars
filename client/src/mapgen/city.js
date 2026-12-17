@@ -41,7 +41,48 @@ export const CITY_LOOKS = [
 ];
 export const lookOf = (id) => CITY_LOOKS.find((l) => l.id === id) || CITY_LOOKS[0];
 
-export const CITY_DEFAULTS = { type: 'modern', size: 3, density: 70, water: 'river', walls: true, port: 1 };
+export const CITY_RINGS = [
+  { id: 'auto', label: 'ВИПАДКОВО' },
+  { id: 'none', label: 'НЕМАЄ' },
+  { id: 'center', label: 'НАВКОЛО ЦЕНТРУ' },
+  { id: 'city', label: 'НАВКОЛО МІСТА' },
+  { id: 'both', label: 'ОБИДВА' },
+];
+
+// Типи міських районів. old: чи бувають у старому місті.
+export const CITY_DISTRICTS = [
+  { id: 'cbd', label: 'ДІЛОВИЙ ЦЕНТР', old: false },
+  { id: 'residential', label: 'ЖИТЛОВИЙ', old: true },
+  { id: 'blocks', label: 'СПАЛЬНИЙ', old: false },
+  { id: 'suburb', label: 'ПЕРЕДМІСТЯ', old: true },
+  { id: 'industry', label: 'ПРОМЗОНА', old: true },
+  { id: 'park', label: 'ПАРК', old: true },
+  { id: 'forest', label: 'ЛІС', old: true },
+];
+// Вплив району: sep — крок вулиць, k — розмір будівель, keep — щільність забудови,
+// tall/big — частка висоток і великих будівель, rows — рядів углиб, green — без вулиць і будівель.
+const DIST = {
+  cbd: { sep: 0.85, k: 1.3, keep: 1.1, tall: 0.6, big: 0.3, rows: 2 },
+  residential: { sep: 1, k: 1, keep: 1, tall: 0, big: 0.12, rows: 2 },
+  blocks: { sep: 1.55, k: 1, keep: 0.95, tall: 0, big: 0, rows: 1, slab: true },
+  suburb: { sep: 1.25, k: 0.6, keep: 0.6, tall: 0, big: 0, rows: 1, garden: true },
+  industry: { sep: 1.8, k: 2.4, keep: 0.85, tall: 0, big: 1, rows: 1, ind: true },
+  park: { green: 1 },
+  forest: { green: 2 },
+};
+const DG = 8; // клітинка карти районів
+const DGW = W / DG;
+const DGH = H / DG;
+
+// Номер району в точці (для ручного редагування).
+export function districtAt(c, x, y) {
+  if (!c.districts) return -1;
+  const i = clamp(Math.floor(x / DG), 0, DGW - 1);
+  const j = clamp(Math.floor(y / DG), 0, DGH - 1);
+  return c.districts.active[j * DGW + i] ? c.districts.grid[j * DGW + i] : -1;
+}
+
+export const CITY_DEFAULTS = { type: 'modern', size: 3, density: 70, water: 'river', walls: true, port: 1, ring: 'auto' };
 export const MAX_PORTS = 2;
 
 const CS = 4; // клітинка рельєфу й щільності
@@ -145,6 +186,7 @@ export function generateCity(opts) {
   const o = { ...CITY_DEFAULTS, ...opts };
   if (!PROFILE[o.type]) o.type = 'modern';
   if (!CITY_WATER.some((w) => w.id === o.water)) o.water = 'river';
+  if (!CITY_RINGS.some((w) => w.id === o.ring)) o.ring = 'auto';
   const P = PROFILE[o.type];
   const seed = (Number(o.seed) || 1) >>> 0;
   const r = rng(seed);
@@ -343,7 +385,18 @@ export function generateCity(opts) {
   // Площа в центрі.
   const plazaR = o.type === 'old' ? 22 + size * 3 : 30 + size * 4;
   let plaza = { x: cx, y: cy };
-  for (let k = 0; k < 30 && isWet(plaza.x, plaza.y); k++) plaza = { x: cx + (r() - 0.5) * R * 0.6, y: cy + (r() - 0.5) * R * 0.6 };
+  // Площа — там, де навколо суша.
+  const dryAround = (x, y, rad) => {
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      if (isWet(x + Math.cos(a) * rad, y + Math.sin(a) * rad)) return false;
+    }
+    return !isWet(x, y);
+  };
+  for (let k = 0; k < 60 && !dryAround(plaza.x, plaza.y, plazaR + 12); k++) {
+    const f = 0.3 + (k / 60) * 0.7;
+    plaza = { x: cx + (r() - 0.5) * R * f, y: cy + (r() - 0.5) * R * f };
+  }
   const inPlaza = (x, y, m = 0) => Math.hypot(x - plaza.x, y - plaza.y) < plazaR + m;
 
   // Мури старого міста: замкнене кільце навколо центру.
@@ -393,6 +446,89 @@ export function generateCity(opts) {
     return Math.sqrt(d2) < zoneR(z, Math.atan2(dy, dx)) + m;
   });
 
+  // Райони: клітини Вороного з викривленими межами; тип — автоматично за відстанню від центру
+  // й випадково, або як задав ГМ (o.districts: [{ x, y, t }] — центр району й тип).
+  const rD = rng(seed + 8);
+  const nW2 = simplex(rng(seed + 9));
+  const seeds = [];
+  {
+    const S = R * (o.type === 'old' ? 0.27 : 0.3);
+    for (let gy = S / 2; gy < H; gy += S) {
+      for (let gx = S / 2; gx < W; gx += S) {
+        const x = gx + (rD() - 0.5) * S * 0.8;
+        const y = gy + (rD() - 0.5) * S * 0.8;
+        if (x < 0 || y < 0 || x >= W || y >= H || isWet(x, y) || densAt(x, y) < 0.06) continue;
+        seeds.push({ x, y });
+      }
+    }
+  }
+  const indAng = rD() * Math.PI * 2;
+  const inSector = (x, y) => {
+    let da = Math.abs(Math.atan2(y - cy, x - cx) - indAng);
+    if (da > Math.PI) da = 2 * Math.PI - da;
+    return da < 0.6;
+  };
+  const allowed = (t) => DIST[t] && (o.type === 'modern' || CITY_DISTRICTS.find((d) => d.id === t).old);
+  for (const sd of seeds) {
+    const dd = densAt(sd.x, sd.y);
+    const dc = Math.hypot(sd.x - plaza.x, sd.y - plaza.y) / R;
+    const x = rD();
+    let t;
+    if (o.type === 'modern') {
+      if (dc < 0.3) t = 'cbd';
+      else if (inSector(sd.x, sd.y) && dc > 0.4) t = 'industry';
+      else if (dd < 0.3) t = dd < 0.2 && x < 0.35 ? 'forest' : 'suburb';
+      else if (x < 0.1) t = 'park';
+      else t = x < 0.55 + (0.7 - dd) * 0.5 ? 'blocks' : 'residential';
+    } else {
+      const inWall = wall && dc < wallK * 1.05;
+      if (inWall || dd > 0.55) t = x < 0.07 ? 'park' : 'residential';
+      else if (dd < 0.3) t = x < 0.3 ? 'forest' : x < 0.42 ? 'industry' : 'suburb';
+      else t = x < 0.15 ? 'industry' : x < 0.5 ? 'suburb' : 'residential';
+    }
+    sd.auto = t;
+  }
+  for (const sd of seeds) sd.type = sd.auto;
+  if (Array.isArray(o.districts)) {
+    for (const ov of o.districts) {
+      if (!ov || !allowed(ov.t)) continue;
+      let best = null;
+      let bd = (R * 0.15) ** 2;
+      for (const sd of seeds) {
+        const d = (sd.x - ov.x) ** 2 + (sd.y - ov.y) ** 2;
+        if (d < bd) {
+          bd = d;
+          best = sd;
+        }
+      }
+      if (best) best.type = ov.t;
+    }
+  }
+  const dGrid = new Int16Array(DGW * DGH).fill(-1);
+  for (let j = 0; j < DGH; j++) {
+    for (let i = 0; i < DGW; i++) {
+      const x = (i + 0.5) * DG;
+      const y = (j + 0.5) * DG;
+      const wx = x + 30 * fbm(nW2, x * 0.008, y * 0.008, 3);
+      const wy = y + 30 * fbm(nW2, x * 0.008 + 7, y * 0.008, 3);
+      let best = -1;
+      let bd = Infinity;
+      seeds.forEach((sd, k) => {
+        const d = (sd.x - wx) ** 2 + (sd.y - wy) ** 2;
+        if (d < bd) {
+          bd = d;
+          best = k;
+        }
+      });
+      dGrid[j * DGW + i] = best;
+    }
+  }
+  const typeAt = (x, y) => {
+    const k = dGrid[clamp(Math.floor(y / DG), 0, DGH - 1) * DGW + clamp(Math.floor(x / DG), 0, DGW - 1)];
+    return k < 0 ? 'residential' : seeds[k].type;
+  };
+  const greenAt = (x, y) => !!DIST[typeAt(x, y)].green;
+
   // 4. Дороги.
   const hash = new Hash(16);
   const roads = []; // { pts, level, fam }
@@ -433,8 +569,9 @@ export function generateCity(opts) {
         x += dx * STEP;
         y += dy * STEP;
         if (x < -20 || y < -20 || x > W + 20 || y > H + 20) break;
-        const sepHere = sep * (1 + (1 - densAt(x, y)) * 1.2);
+        const sepHere = sep * (1 + (1 - densAt(x, y)) * 1.2) * (level ? DIST[typeAt(x, y)].sep || 1 : 1);
         if (level === 1 && densAt(x, y) < P.minDens) break;
+        if (level === 1 && greenAt(x, y)) break;
         if (level === 0 && densAt(x, y) < 0.02 && !isWet(x, y)) break;
         if (inPort(x, y, 6) || inPlaza(x, y, level ? 2 : -plazaR * 0.4)) break;
         if (level === 1 && inZone(x, y, 3)) break;
@@ -503,15 +640,16 @@ export function generateCity(opts) {
     }
     flush();
   };
-  const ringLine = (k, a0 = 0, span = Math.PI * 2) => {
+  // Кільце навколо площі; follow — за обрисом міста (кільце навколо всього міста).
+  const ringLine = (k, a0 = 0, span = Math.PI * 2, follow = false) => {
     const pts = [];
-    const ex = 0.85 + rL() * 0.3;
+    const ex = follow ? 1 : 0.85 + rL() * 0.3;
     const ph = rL() * 9;
-    const n = Math.ceil((span * R * k) / STEP);
+    const n = Math.ceil((span * R * k * (follow ? 1.4 : 1)) / STEP);
     for (let q = 0; q <= n; q++) {
       const a = a0 + (q / n) * span;
-      const rr = R * k * (1 + 0.12 * fbm(nP, Math.cos(a) * 1.5 + ph, Math.sin(a) * 1.5, 3));
-      pts.push([plaza.x + Math.cos(a) * rr * ex, plaza.y + Math.sin(a) * rr / ex]);
+      const rr = R * k * (follow ? footR(a) : 1) * (1 + 0.12 * fbm(nP, Math.cos(a) * 1.5 + ph, Math.sin(a) * 1.5, 3));
+      pts.push([(follow ? cx : plaza.x) + Math.cos(a) * rr * ex, (follow ? cy : plaza.y) + Math.sin(a) * rr / ex]);
     }
     return pts;
   };
@@ -527,12 +665,19 @@ export function generateCity(opts) {
     }
     return pts;
   };
-  if (layout === 'ring') addSkeleton(ringLine(0.45 + rL() * 0.3));
-  if (layout === 'rings') {
-    addSkeleton(ringLine(0.35 + rL() * 0.12));
-    if (size >= 2) addSkeleton(ringLine(0.75 + rL() * 0.2));
+  // Кільця: ВИПАДКОВО — за схемою міста, інакше — як обрано (НЕМАЄ, НАВКОЛО ЦЕНТРУ, НАВКОЛО МІСТА, ОБИДВА).
+  let ringC = false;
+  let ringO = false;
+  if (o.ring === 'auto') {
+    ringC = layout === 'ring' || layout === 'rings' || (layout !== 'arc' && rL() < 0.2);
+    ringO = (layout === 'rings' && size >= 2) || (layout !== 'arc' && layout !== 'ring' && rL() < 0.2);
+    if (layout === 'arc') addSkeleton(ringLine(0.4 + rL() * 0.35, a0, Math.PI * (0.7 + rL() * 0.6)));
+  } else {
+    ringC = o.ring === 'center' || o.ring === 'both';
+    ringO = o.ring === 'city' || o.ring === 'both';
   }
-  if (layout === 'arc') addSkeleton(ringLine(0.4 + rL() * 0.35, a0, Math.PI * (0.7 + rL() * 0.6)));
+  if (ringC) addSkeleton(ringLine(layout === 'ring' ? 0.45 + rL() * 0.3 : 0.32 + rL() * 0.12));
+  if (ringO) addSkeleton(ringLine(0.78 + rL() * 0.12, 0, Math.PI * 2, true));
   if (layout === 'spokes' || (layout === 'radial' && rL() < 0.6)) {
     const n = 4 + Math.floor(rL() * 4);
     for (let k = 0; k < n; k++) {
@@ -567,10 +712,10 @@ export function generateCity(opts) {
     while (queue.length && guard++ < 6000) {
       const [x, y, fam] = queue.shift();
       if (x < 0 || y < 0 || x > W || y > H || isWet(x, y) || inPort(x, y, 4) || inPlaza(x, y, 2)) continue;
-      if (level === 1 && inZone(x, y, 4)) continue;
+      if (level === 1 && (inZone(x, y, 4) || greenAt(x, y))) continue;
       const dd = densAt(x, y);
       if (dd < (level ? P.minDens : 0.05)) continue;
-      const sepHere = sep * (1 + (1 - dd) * 1.2);
+      const sepHere = sep * (1 + (1 - dd) * 1.2) * (level ? DIST[typeAt(x, y)].sep || 1 : 1);
       if (hash.near(x, y, sepHere * 0.9, (t) => t === fam + level * 2)) continue;
       const pts = trace(x, y, fam, level, sep);
       if (pts.length * STEP < (level ? sep * 0.8 : sep)) continue;
@@ -704,7 +849,14 @@ export function generateCity(opts) {
       }
     }
   };
-  for (let j = 0; j < OH; j++) for (let i = 0; i < OW; i++) if (isWet((i + 0.5) * OC, (j + 0.5) * OC)) occ[j * OW + i] = 1;
+  // Вода із запасом в одну клітинку — щоб будівлі не заходили за берег.
+  for (let j = 0; j < OH; j++) for (let i = 0; i < OW; i++) if (isWet((i + 0.5) * OC, (j + 0.5) * OC)) occ[j * OW + i] = 2;
+  for (let j = 0; j < OH; j++) {
+    for (let i = 0; i < OW; i++) {
+      if (occ[j * OW + i]) continue;
+      if ((i > 0 && occ[j * OW + i - 1] === 2) || (i < OW - 1 && occ[j * OW + i + 1] === 2) || (j > 0 && occ[(j - 1) * OW + i] === 2) || (j < OH - 1 && occ[(j + 1) * OW + i] === 2)) occ[j * OW + i] = 1;
+    }
+  }
   const roadW = (lv) => (lv ? P.streetW : P.mainW);
   for (const rd of roads) for (const q of rd.pts) stamp(q[0], q[1], roadW(rd.level) / 2 + P.setback);
   if (wall) for (let k = 0; k < wall.length; k++) {
@@ -925,18 +1077,7 @@ export function generateCity(opts) {
   }
 
   // Парки: плями шуму в межах міста.
-  const parkAt = (x, y) => fbm(nP, x * 0.006 + 20, y * 0.006, 3) > (o.type === 'old' ? 0.42 : 0.3) && densAt(x, y) > 0.2;
-  // Промзона сучасного міста: велика забудова в одному секторі.
-  const indAng = r() * Math.PI * 2;
-  const industry = (x, y) => {
-    if (o.type !== 'modern') return false;
-    const a = Math.atan2(y - cy, x - cx);
-    let da = Math.abs(a - indAng);
-    if (da > Math.PI) da = 2 * Math.PI - da;
-    const d = Math.hypot(x - cx, y - cy) / R;
-    return da < 0.55 && d > 0.45 && d < 1.1;
-  };
-
+  const parkAt = (x, y) => fbm(nP, x * 0.006 + 20, y * 0.006, 3) > (o.type === 'old' ? 0.42 : 0.3) && densAt(x, y) > 0.2 && typeAt(x, y) !== 'industry';
   const free = (poly) => {
     let xl = Infinity;
     let xh = -Infinity;
@@ -949,6 +1090,7 @@ export function generateCity(opts) {
       if (q[1] > yh) yh = q[1];
     }
     if (xl < 0 || yl < 0 || xh >= W || yh >= H) return false;
+    if (poly.some((q) => isWet(q[0], q[1]))) return false;
     const [a, b, , d] = poly;
     const ux = b[0] - a[0];
     const uy = b[1] - a[1];
@@ -1001,10 +1143,20 @@ export function generateCity(opts) {
       for (let row = 0; row < P.rows; row++) {
         let q = 0;
         while (q < pts.length - 1) {
-          const ind = industry(pts[q][0], pts[q][1]);
-          const k = ind ? 2.6 : rd.level === 0 ? 1.35 : 1;
-          const bw = (P.bw[0] + r() * (P.bw[1] - P.bw[0])) * k;
-          const bd = (P.bd[0] + r() * (P.bd[1] - P.bd[0])) * k;
+          const D = DIST[typeAt(pts[q][0], pts[q][1])];
+          if (D.green || row >= D.rows) {
+            q += 2;
+            continue;
+          }
+          const ind = !!D.ind;
+          const k = D.k * (rd.level === 0 && !ind ? 1.3 : 1);
+          // Спальний район: довгі вузькі панельні будинки з проміжками.
+          let bw = (P.bw[0] + r() * (P.bw[1] - P.bw[0])) * k;
+          let bd = (P.bd[0] + r() * (P.bd[1] - P.bd[0])) * k;
+          if (D.slab) {
+            bw = (o.type === 'old' ? 22 : 30) + r() * 22;
+            bd = 7 + r() * 3;
+          }
           // Шукаємо точку на відстані bw уздовж лінії.
           let q2 = q;
           let len = 0;
@@ -1022,7 +1174,7 @@ export function generateCity(opts) {
           ty /= L;
           const nx = -ty * side;
           const ny = tx * side;
-          const off = half + OC * 1.5 + row * (P.bd[1] * k + P.gap);
+          const off = half + OC * 1.5 + row * (P.bd[1] * k + P.gap) + (D.slab ? 4 : D.garden ? 2 + r() * 3 : 0);
           const p0 = [a[0] + nx * off, a[1] + ny * off];
           const shrink = P.gap / 2 + 0.5;
           const quad = (d, sh) => [
@@ -1033,7 +1185,7 @@ export function generateCity(opts) {
           ];
           const [mx, my] = [p0[0] + tx * L / 2 + nx * bd / 2, p0[1] + ty * L / 2 + ny * bd / 2];
           const dd = densAt(mx, my);
-          const keep = row === 0 ? 0.3 + dd * 1.6 : dd * 1.5 - 0.15;
+          const keep = (row === 0 ? 0.3 + dd * 1.6 : dd * 1.5 - 0.15) * D.keep;
           if (parkAt(mx, my)) {
             if (row === 0 && r() < 0.5) parks.push(quad(bd, 0));
           } else if (r() < keep) {
@@ -1052,11 +1204,13 @@ export function generateCity(opts) {
             }
             fill(bp);
             const age = clamp(Math.hypot(mx - cx, my - cy) / (R * 1.1) + 0.25 * fbm(nD, mx * 0.01, my * 0.01, 2) + (r() - 0.5) * 0.25, 0, 0.999);
-            const big = ind || (rd.level === 0 && r() < 0.3);
-            const tall = o.type === 'modern' && Math.hypot(mx - cx, my - cy) < R * 0.3 && r() < 0.5;
+            const big = ind || r() < D.big || (rd.level === 0 && r() < 0.25);
+            const tall = o.type === 'modern' && r() < D.tall;
             for (const sp of shapeOf(bp, { tall, big, ind, old: o.type === 'old' }, r2)) buildings.push({ p: sp, age, big, tall });
           }
           q = q2;
+          // Між панельними будинками — проміжок.
+          if (D.slab) q = Math.min(pts.length - 1, q + 3 + Math.floor(r() * 3));
         }
       }
     }
@@ -1069,6 +1223,31 @@ export function generateCity(opts) {
     const y = r() * H;
     if (!parkAt(x, y) || occ[Math.floor(y / OC) * OW + Math.floor(x / OC)] || densAt(x, y) < 0.25) continue;
     trees.push([x, y, 1.5 + r() * 2]);
+  }
+  // Дерева районів: ліс — суцільно, парк — купами, передмістя — сади, спальні — у дворах.
+  const greenMask = new Uint8Array(DGW * DGH);
+  const active = new Uint8Array(DGW * DGH); // клітинки в межах міста (для редактора)
+  for (let j = 0; j < DGH; j++) {
+    for (let i = 0; i < DGW; i++) {
+      const x = (i + 0.5) * DG;
+      const y = (j + 0.5) * DG;
+      const t = typeAt(x, y);
+      if (isWet(x, y)) continue;
+      const dd = densAt(x, y);
+      if (dd >= 0.08) active[j * DGW + i] = 1;
+      if (dd < (t === 'industry' ? 0.12 : 0.03)) continue;
+      greenMask[j * DGW + i] = t === 'park' ? 1 : t === 'forest' ? 2 : t === 'industry' ? 3 : 0;
+    }
+  }
+  for (let k = 0; k < 60000; k++) {
+    const x = r2() * W;
+    const y = r2() * H;
+    const t = typeAt(x, y);
+    const chance = t === 'forest' ? 1 : t === 'park' ? 0.35 : t === 'suburb' ? 0.12 : t === 'blocks' ? 0.1 : 0;
+    if (!chance || r2() > chance) continue;
+    if (isWet(x, y) || densAt(x, y) < (t === 'forest' || t === 'park' ? 0.03 : 0.2) || occ[Math.floor(y / OC) * OW + Math.floor(x / OC)]) continue;
+    if (t === 'park' && fbm(nP, x * 0.03, y * 0.03 + 9, 2) < -0.1) continue;
+    trees.push([x, y, (t === 'forest' ? 2.2 : 1.6) + r2() * 2]);
   }
 
   // Геометрія великих парків: контур, ставок, доріжки, дерева.
@@ -1177,7 +1356,8 @@ export function generateCity(opts) {
     const tr = L * 0.3;
     const tw = plazaR * 0.42;
     const tp = [[-L, -nw], [tr - nw, -nw], [tr - nw, -tw], [tr + nw, -tw], [tr + nw, -nw], [L * 0.75, -nw], [L * 0.75, nw], [tr + nw, nw], [tr + nw, tw], [tr - nw, tw], [tr - nw, nw], [-L, nw]];
-    buildings.push({ p: tp.map(([s, t]) => at(s, t)), age: 0, big: true, tall: false });
+    const temple = tp.map(([s, t]) => at(s, t));
+    if (!temple.some((q) => isWet(q[0], q[1]))) buildings.push({ p: temple, age: 0, big: true, tall: false });
   } else {
     const n = 2 + (r() < 0.5 ? 1 : 0);
     const cell = (plazaR * 1.7) / n;
@@ -1188,7 +1368,8 @@ export function generateCity(opts) {
         const t0 = -plazaR * 0.8 + b * plazaR * 0.85 + plazaR * 0.08;
         const sw = cell * (0.6 + r() * 0.2);
         const th = plazaR * (0.55 + r() * 0.15);
-        buildings.push({ p: [at(s0, t0), at(s0 + sw, t0), at(s0 + sw, t0 + th), at(s0, t0 + th)], age: 0, big: false, tall: true });
+        const tower = [at(s0, t0), at(s0 + sw, t0), at(s0 + sw, t0 + th), at(s0, t0 + th)];
+        if (!tower.some((q) => isWet(q[0], q[1]))) buildings.push({ p: tower, age: 0, big: false, tall: true });
       }
     }
   }
@@ -1197,7 +1378,8 @@ export function generateCity(opts) {
 
   return {
     W, H, type: o.type, layout, cx, cy, R, elev, wet, dens, river, roads, bridges, buildings, parks, trees, wall, gates, ports, pads,
-    plaza: { ...plaza, r: plazaR, poly: plazaPoly }, parkZones, rounds, rail, railBridges, station, piers, ferries,
+    plaza: { ...plaza, r: plazaR, poly: plazaPoly }, parkZones,
+    districts: { seeds: seeds.map((sd) => ({ x: sd.x, y: sd.y, type: sd.type, auto: sd.auto })), grid: dGrid, green: greenMask, active }, rounds, rail, railBridges, station, piers, ferries,
   };
 }
 
@@ -1526,6 +1708,51 @@ function linePath(ctx, pts) {
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 
+// Накладка редактора районів: межі районів і підсвітка районів обраного типу.
+export function drawDistrictOverlay(ctx, c, color, type) {
+  if (!c.districts) return;
+  const g = c.districts.grid;
+  const seeds = c.districts.seeds;
+  const m = document.createElement('canvas');
+  m.width = DGW;
+  m.height = DGH;
+  const mc = m.getContext('2d');
+  const img = mc.createImageData(DGW, DGH);
+  const [cr, cg, cb] = hexRgb(color);
+  for (let k = 0; k < DGW * DGH; k++) {
+    if (g[k] < 0 || !c.districts.active[k] || seeds[g[k]].type !== type) continue;
+    img.data[k * 4] = cr;
+    img.data[k * 4 + 1] = cg;
+    img.data[k * 4 + 2] = cb;
+    img.data[k * 4 + 3] = 255;
+  }
+  mc.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.globalAlpha = 0.35;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(m, 0, 0, W, H);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let j = 0; j < DGH; j++) {
+    for (let i = 0; i < DGW; i++) {
+      const k = j * DGW + i;
+      const act = c.districts.active;
+      if (i < DGW - 1 && g[k] !== g[k + 1] && (act[k] || act[k + 1])) {
+        ctx.moveTo((i + 1) * DG, j * DG);
+        ctx.lineTo((i + 1) * DG, (j + 1) * DG);
+      }
+      if (j < DGH - 1 && g[k] !== g[k + DGW] && (act[k] || act[k + DGW])) {
+        ctx.moveTo(i * DG, (j + 1) * DG);
+        ctx.lineTo((i + 1) * DG, (j + 1) * DG);
+      }
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 // view.extrude — псевдо-3D: будівлі коробками з тінню, вид згори під нахилом.
 export function drawCity(ctx, c, pal, view = {}) {
   const num = (v, d) => {
@@ -1566,6 +1793,38 @@ export function drawCity(ctx, c, pal, view = {}) {
     g.imageSmoothingEnabled = true;
     g.drawImage(m, 0, 0, W, H);
     ctx.drawImage(off, 0, 0);
+  }
+
+  // Райони: парки й ліси — кольором парку, промзона — замощена (колір космопорту).
+  if (c.districts) {
+    const layer = (val, color, alpha) => {
+      if (!color) return;
+      const m = document.createElement('canvas');
+      m.width = DGW;
+      m.height = DGH;
+      const mc = m.getContext('2d');
+      const img = mc.createImageData(DGW, DGH);
+      const [cr, cg, cb] = hexRgb(color);
+      let any = false;
+      for (let k = 0; k < DGW * DGH; k++) {
+        if (c.districts.green[k] !== val) continue;
+        any = true;
+        img.data[k * 4] = cr;
+        img.data[k * 4 + 1] = cg;
+        img.data[k * 4 + 2] = cb;
+        img.data[k * 4 + 3] = 255;
+      }
+      if (!any) return;
+      mc.putImageData(img, 0, 0);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(m, 0, 0, W, H);
+      ctx.restore();
+    };
+    layer(3, pal.port, 0.6);
+    layer(1, pal.park, 1);
+    layer(2, pal.park, 1);
   }
 
   // Парки: великі (з ставками й доріжками) і малі вздовж вулиць.

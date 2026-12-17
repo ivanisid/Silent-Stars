@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { Msg, Panel, useConfirm } from '../components/kit.jsx';
-import { CITY_DEFAULTS, CITY_LOOKS, CITY_TYPES, CITY_WATER, H, MAX_PORTS, W, drawCity, generateCity, lookOf } from '../mapgen/city.js';
+import {
+  CITY_DEFAULTS, CITY_DISTRICTS, CITY_LOOKS, CITY_RINGS, CITY_TYPES, CITY_WATER, H, MAX_PORTS, W,
+  districtAt, drawCity, drawDistrictOverlay, generateCity, lookOf,
+} from '../mapgen/city.js';
 import { ColorField, MapsBar } from './gmmap/panels.jsx';
 
 // ГМ-панель → МІСТА: генератор мап міст (план згори). Місто відтворюється з seed і
@@ -13,7 +16,7 @@ const STORE = 'ss-city';
 const HISTORY_MAX = 100;
 const MERGE_MS = 700;
 const AUTOSAVE_MS = 1500;
-const KEYS = ['seed', 'type', 'size', 'density', 'water', 'walls', 'port', 'look', 'extrude', 'colors'];
+const KEYS = ['seed', 'type', 'size', 'density', 'water', 'walls', 'port', 'ring', 'districts', 'look', 'extrude', 'colors'];
 
 const pad = (n) => String(n).padStart(2, '0');
 const clock = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -21,7 +24,7 @@ const isField = (el) => !!el?.closest?.('input, textarea, select, [contenteditab
 const newSeed = () => Math.floor(Math.random() * 1e9);
 
 function blank() {
-  return { seed: newSeed(), ...CITY_DEFAULTS, look: 'plan', extrude: false, colors: {} };
+  return { seed: newSeed(), ...CITY_DEFAULTS, districts: [], look: 'plan', extrude: false, colors: {} };
 }
 
 function fromData(d) {
@@ -34,6 +37,8 @@ function fromData(d) {
   if (!CITY_WATER.some((w) => w.id === s.water)) s.water = CITY_DEFAULTS.water;
   if (typeof s.port === 'boolean') s.port = s.port ? 1 : 0;
   s.port = Math.min(MAX_PORTS, Math.max(0, Math.round(Number(s.port) || 0)));
+  if (!CITY_RINGS.some((w) => w.id === s.ring)) s.ring = CITY_DEFAULTS.ring;
+  s.districts = Array.isArray(s.districts) ? s.districts.filter((v) => v && Number.isFinite(v.x) && Number.isFinite(v.y) && CITY_DISTRICTS.some((t) => t.id === v.t)) : [];
   s.look = lookOf(s.look).id;
   if (!s.colors || typeof s.colors !== 'object') s.colors = {};
   return s;
@@ -119,6 +124,7 @@ export default function GmCitySection() {
   const [state, setState] = useState(initial.state);
   const [meta, setMeta] = useState(initial.meta);
   const [tab, setTab] = useState('city');
+  const [brush, setBrush] = useState('residential');
   const [seedText, setSeedText] = useState(String(initial.state.seed));
   const [maps, setMaps] = useState([]);
   const [listOpen, setListOpen] = useState(false);
@@ -131,8 +137,11 @@ export default function GmCitySection() {
 
   const pal = useMemo(() => ({ ...readPalette(state.look), ...state.colors }), [state.look, state.colors]);
   const city = useMemo(
-    () => generateCity({ seed: state.seed, type: state.type, size: state.size, density: state.density, water: state.water, walls: state.walls, port: state.port }),
-    [state.seed, state.type, state.size, state.density, state.water, state.walls, state.port],
+    () => generateCity({
+      seed: state.seed, type: state.type, size: state.size, density: state.density, water: state.water,
+      walls: state.walls, port: state.port, ring: state.ring, districts: state.districts,
+    }),
+    [state.seed, state.type, state.size, state.density, state.water, state.walls, state.port, state.ring, state.districts],
   );
   const canvasRef = useRef(null);
   const dirty = useRef(false);
@@ -149,8 +158,10 @@ export default function GmCitySection() {
     if (!cv) return;
     if (cv.width !== W) cv.width = W;
     if (cv.height !== H) cv.height = H;
-    drawCity(cv.getContext('2d'), city, pal, { extrude: state.extrude });
-  }, [city, pal, state.extrude]);
+    const ctx = cv.getContext('2d');
+    drawCity(ctx, city, pal, { extrude: state.extrude });
+    if (tab === 'districts') drawDistrictOverlay(ctx, city, pal.accent, brush === 'auto' ? null : brush);
+  }, [city, pal, state.extrude, tab, brush]);
 
   const renderFull = useCallback(() => {
     const L = live.current;
@@ -346,6 +357,20 @@ export default function GmCitySection() {
     setSeedText(String(n));
     set({ seed: n });
   };
+  // Редактор районів: клік по району задає йому обраний тип (АВТО — повертає автоматичний).
+  const paintDistrict = (e) => {
+    if (tab !== 'districts') return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * W;
+    const y = ((e.clientY - rect.top) / rect.height) * H;
+    const i = districtAt(city, x, y);
+    if (i < 0) return;
+    const sd = city.districts.seeds[i];
+    const rest = state.districts.filter((v) => Math.hypot(v.x - sd.x, v.y - sd.y) > 1);
+    set({ districts: brush === 'auto' ? rest : [...rest, { x: sd.x, y: sd.y, t: brush }] });
+  };
+  const districtTypes = CITY_DISTRICTS.filter((d) => state.type === 'modern' || d.old);
+
   const setColor = (k, v) => setState((s) => ({ ...s, colors: { ...s.colors, [k]: v } }));
 
   useEffect(() => {
@@ -379,6 +404,7 @@ export default function GmCitySection() {
 
   const tabs = [
     { id: 'city', label: 'МІСТО' },
+    { id: 'districts', label: 'РАЙОНИ' },
     { id: 'look', label: 'ОФОРМЛЕННЯ' },
   ];
 
@@ -442,6 +468,11 @@ export default function GmCitySection() {
                   {CITY_WATER.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
                 </select>
               </Field>
+              <Field label="КІЛЬЦЕ">
+                <select className="ss-select sm" value={state.ring} onChange={(e) => set({ ring: e.target.value })} aria-label="КІЛЬЦЕ">
+                  {CITY_RINGS.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
+                </select>
+              </Field>
               {state.type === 'old' && <Check label="МУРИ" checked={state.walls} onChange={(v) => set({ walls: v })} />}
               {state.type === 'modern' && (
                 <Field label="КОСМОПОРТИ">
@@ -452,6 +483,20 @@ export default function GmCitySection() {
                   </div>
                 </Field>
               )}
+            </div>
+          )}
+
+          {tab === 'districts' && (
+            <div className="ss-mapgen-pad">
+              <div className="ss-seg sm wrap">
+                {districtTypes.map((d) => (
+                  <button key={d.id} type="button" className={brush === d.id ? 'on' : ''} onClick={() => setBrush(d.id)}>{d.label}</button>
+                ))}
+                <button type="button" className={brush === 'auto' ? 'on' : ''} onClick={() => setBrush('auto')}>АВТО</button>
+              </div>
+              <div className="acts">
+                <button type="button" className="btn-ghost" disabled={!state.districts.length} onClick={() => set({ districts: [] })}>СКИНУТИ РАЙОНИ</button>
+              </div>
             </div>
           )}
 
@@ -484,7 +529,7 @@ export default function GmCitySection() {
             <button type="button" className="btn" onClick={download}>ЕКСПОРТ PNG</button>
           </div>
           <div className="ss-mapgen-view">
-            <canvas ref={canvasRef} />
+            <canvas ref={canvasRef} className={tab === 'districts' ? 'paint' : ''} onClick={paintDistrict} />
           </div>
         </Panel>
       </div>

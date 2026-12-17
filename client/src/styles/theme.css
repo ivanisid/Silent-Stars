@@ -1173,6 +1173,12 @@ button {
 .ss-seg button + button { border-left: 1px solid var(--accent-dim); }
 .ss-seg button.on { background: var(--header); color: var(--btn-text); }
 .ss-seg.sm button { height: 22px; padding: 0 8px; font-size: 10px; }
+/* Багато варіантів — сіткою у дві колонки (вибір типу району). */
+.ss-seg.wrap { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+.ss-seg.wrap button + button { border-left: 0; }
+.ss-seg.wrap button { border-top: 1px solid var(--accent-dim); }
+.ss-seg.wrap button:nth-child(-n+2) { border-top: 0; }
+.ss-seg.wrap button:nth-child(even) { border-left: 1px solid var(--accent-dim); }
 /* Варіант на смузі-заголовку */
 .ss-seg.on-bar { border-color: var(--header-border); }
 .ss-seg.on-bar button { height: 24px; background: transparent; color: var(--text-bright); }
@@ -2345,6 +2351,7 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 .ss-label-list .k { font-size: 10px; letter-spacing: 1px; color: var(--text-dimmer); align-self: center; }
 .ss-label-list .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ss-mapgen-view canvas.tool { cursor: crosshair; touch-action: none; }
+.ss-mapgen-view canvas.paint { cursor: crosshair; }
 .ss-biome-group:last-child { padding-bottom: 10px; }
 .ss-mapgen > .ss-panel:last-child { position: sticky; top: 16px; }
 .ss-mapgen-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 10px 0; }
