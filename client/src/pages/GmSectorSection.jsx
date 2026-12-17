@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { Msg, Panel, useConfirm } from '../components/kit.jsx';
-import { ROUTE_STYLES, WORLD_KINDS, ZONES, canvasSize, drawSector, hexId, hitHex, notesHeight } from '../mapgen/sector.js';
-import { MapsBar } from './gmmap/panels.jsx';
+import { HEX_H, HEX_W, ROUTE_STYLES, SECTOR_LOOKS, WORLD_KINDS, ZONES, canvasSize, drawSector, hexId, hitHex, lookOf, notesHeight } from '../mapgen/sector.js';
+import { ColorField, MapsBar } from './gmmap/panels.jsx';
 
 // ГМ-панель → ЗОРЯНІ МАПИ: редактор мапи сектора (лише ручне редагування).
 // СВІТИ — клік по гексу виділяє його, у порожньому гексі можна додати світ; світ
 // перетягується в інший порожній гекс. МАРШРУТИ — клік по світу, потім по другому.
 // КОРДОНИ — фракції й пензель по гексах (межа малюється по ребрах гексів).
-// СЕКТОР — розмір сітки, назви сусідніх секторів, нотатки під мапою.
+// СЕКТОР — розмір сітки й гексів, назви сусідніх секторів, нотатки під мапою.
+// ОФОРМЛЕННЯ — стиль мапи й власні кольори поверх нього.
 //
 // Мапа — дані в gm_maps (data.kind = 'sector'), як і мапи континентів; чернетка — у
 // localStorage. Історія змін, автозбереження збереженої мапи, експорт PNG.
@@ -17,7 +18,9 @@ const STORE = 'ss-sector';
 const HISTORY_MAX = 100;
 const MERGE_MS = 700;
 const AUTOSAVE_MS = 1500;
-const KEYS = ['cols', 'rows', 'worlds', 'routes', 'factions', 'terr', 'edges', 'notes', 'show'];
+const KEYS = ['cols', 'rows', 'hexW', 'hexH', 'look', 'colors', 'worlds', 'routes', 'factions', 'terr', 'edges', 'notes', 'show'];
+const MAX_COLS = 32;
+const MAX_ROWS = 40;
 
 const uid = (p) => `${p}${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
 const pad = (n) => String(n).padStart(2, '0');
@@ -29,6 +32,10 @@ function blank() {
   return {
     cols: 8,
     rows: 10,
+    hexW: HEX_W.def,
+    hexH: HEX_H.def,
+    look: 'standard',
+    colors: {},
     worlds: [],
     routes: [],
     factions: [],
@@ -46,8 +53,12 @@ function fromData(d) {
   for (const k of KEYS) if (d[k] != null) s[k] = d[k];
   s.edges = { ...b.edges, ...d.edges };
   s.show = { ...b.show, ...d.show };
-  s.cols = clampInt(s.cols, 2, 16);
-  s.rows = clampInt(s.rows, 2, 20);
+  s.cols = clampInt(s.cols, 2, MAX_COLS);
+  s.rows = clampInt(s.rows, 2, MAX_ROWS);
+  s.hexW = clampInt(s.hexW, HEX_W.min, HEX_W.max);
+  s.hexH = clampInt(s.hexH, HEX_H.min, HEX_H.max);
+  s.look = lookOf(s.look).id;
+  if (!s.colors || typeof s.colors !== 'object') s.colors = {};
   if (!Array.isArray(s.terr) || s.terr.length !== s.cols * s.rows) s.terr = new Array(s.cols * s.rows).fill(0);
   return s;
 }
@@ -63,17 +74,52 @@ function loadDraft() {
   return { state: fromData(d), meta: { mapId: d?.mapId || null, title: d?.title || '' } };
 }
 
-// Палітра з theme.css.
-function readPalette() {
-  const cs = getComputedStyle(document.documentElement);
+// Палітра стилю з theme.css: клас .ss-sector-look-<id> на тимчасовому елементі.
+const palettes = new Map();
+function readPalette(look) {
+  if (palettes.has(look)) return palettes.get(look);
+  const probe = document.createElement('div');
+  probe.className = `ss-sector-look-${look}`;
+  probe.style.display = 'none';
+  document.body.appendChild(probe);
+  const cs = getComputedStyle(probe);
   const v = (n) => cs.getPropertyValue(n).trim();
-  return {
+  const pal = {
     bg: v('--sector-bg'), field: v('--sector-field'), edge: v('--sector-edge'), hex: v('--sector-hex'), num: v('--sector-num'),
     ink: v('--sector-ink'), dim: v('--sector-dim'), note: v('--sector-note'), route: v('--sector-route'), amber: v('--sector-amber'),
     red: v('--sector-red'), capital: v('--sector-capital'), select: v('--sector-select'), hover: v('--sector-hover'),
     worlds: [1, 2, 3, 4, 5, 6].map((i) => v(`--sector-world-${i}`)),
     factions: [1, 2, 3, 4, 5, 6].map((i) => v(`--sector-faction-${i}`)),
   };
+  probe.remove();
+  palettes.set(look, pal);
+  return pal;
+}
+
+// Кольори, які ГМ може змінити поверх стилю.
+const COLOR_KEYS = [
+  { k: 'bg', label: 'ФОН' },
+  { k: 'field', label: 'ПОЛЕ' },
+  { k: 'edge', label: 'РАМКА' },
+  { k: 'hex', label: 'СІТКА' },
+  { k: 'num', label: 'НОМЕРИ ГЕКСІВ' },
+  { k: 'ink', label: 'ТЕКСТ' },
+  { k: 'dim', label: 'ПРИНАЛЕЖНІСТЬ' },
+  { k: 'note', label: 'НОТАТКИ' },
+  { k: 'route', label: 'НОВІ МАРШРУТИ' },
+  { k: 'amber', label: 'ЖОВТА ЗОНА' },
+  { k: 'red', label: 'ЧЕРВОНА ЗОНА' },
+  { k: 'capital', label: 'СТОЛИЦЯ' },
+];
+
+function Range({ label, value, min, max, step = 1, onChange }) {
+  return (
+    <div className="row">
+      <span className="lbl">{label}</span>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label={label} />
+      <span className="num v">{value}</span>
+    </div>
+  );
 }
 
 function Field({ label, children }) {
@@ -114,7 +160,7 @@ export default function GmSectorSection() {
   const [fontTick, setFontTick] = useState(0);
   const [ask, confirmEl] = useConfirm();
 
-  const pal = useMemo(readPalette, []);
+  const pal = useMemo(() => ({ ...readPalette(state.look), ...state.colors }), [state.look, state.colors]);
   const canvasRef = useRef(null);
   const hoverRef = useRef(null);
   const dragRef = useRef(null);
@@ -132,7 +178,7 @@ export default function GmSectorSection() {
 
   const sizeFor = useCallback((s) => {
     const probe = document.createElement('canvas').getContext('2d');
-    return canvasSize(s.cols, s.rows, notesHeight(probe, s));
+    return canvasSize(s, notesHeight(probe, s));
   }, []);
 
   const paint = useCallback((ctx, s, title, ui) => drawSector(ctx, s, pal, title, ui), [pal]);
@@ -401,8 +447,8 @@ export default function GmSectorSection() {
 
   // Розмір сітки: світи й кордони за межами нової сітки зникають (після підтвердження).
   const resize = async (cols, rows) => {
-    cols = clampInt(cols, 2, 16);
-    rows = clampInt(rows, 2, 20);
+    cols = clampInt(cols, 2, MAX_COLS);
+    rows = clampInt(rows, 2, MAX_ROWS);
     if (cols === state.cols && rows === state.rows) return;
     const lost = state.worlds.filter((w) => w.c >= cols || w.r >= rows);
     if (lost.length) {
@@ -429,6 +475,27 @@ export default function GmSectorSection() {
     if (selected && (selected.c >= cols || selected.r >= rows)) setSelected(null);
   };
 
+  // Стиль: власні кольори скидаються; кольори світів, маршрутів і фракцій зі старої палітри
+  // переходять на відповідні кольори нової.
+  const applyLook = (look) => {
+    if (look === state.look && !Object.keys(state.colors).length) return;
+    const a = { ...readPalette(state.look), ...state.colors };
+    const b = readPalette(look);
+    const swap = (col, from, to) => {
+      const i = from.findIndex((x) => x.toLowerCase() === String(col).toLowerCase());
+      return i < 0 ? col : to[i];
+    };
+    setState((s) => ({
+      ...s,
+      look,
+      colors: {},
+      worlds: s.worlds.map((w) => ({ ...w, color: swap(w.color, a.worlds, b.worlds) })),
+      factions: s.factions.map((f) => ({ ...f, color: swap(f.color, a.factions, b.factions) })),
+      routes: s.routes.map((rt) => ({ ...rt, color: swap(rt.color, [a.route], [b.route]) })),
+    }));
+  };
+  const setColor = (k, v) => setState((s) => ({ ...s, colors: { ...s.colors, [k]: v } }));
+
   // ---------- миша ----------
 
   const toMap = (e) => {
@@ -438,7 +505,7 @@ export default function GmSectorSection() {
   };
   const hexOf = (e) => {
     const p = toMap(e);
-    return hitHex(p.x, p.y, state.cols, state.rows);
+    return hitHex(state, p.x, p.y);
   };
 
   const onDown = (e) => {
@@ -538,6 +605,7 @@ export default function GmSectorSection() {
     { id: 'routes', label: 'МАРШРУТИ' },
     { id: 'borders', label: 'КОРДОНИ' },
     { id: 'sector', label: 'СЕКТОР' },
+    { id: 'look', label: 'ОФОРМЛЕННЯ' },
   ];
   const nameOf = (id) => {
     const w = state.worlds.find((x) => x.id === id);
@@ -679,14 +747,16 @@ export default function GmSectorSection() {
             <div className="ss-mapgen-pad">
               <Field label="КОЛОНОК">
                 <select className="ss-select sm" value={state.cols} onChange={(e) => resize(e.target.value, state.rows)} aria-label="КОЛОНОК">
-                  {Array.from({ length: 15 }, (_, i) => i + 2).map((n) => <option key={n} value={n}>{n}</option>)}
+                  {Array.from({ length: MAX_COLS - 1 }, (_, i) => i + 2).map((n) => <option key={n} value={n}>{n}</option>)}
                 </select>
               </Field>
               <Field label="РЯДІВ">
                 <select className="ss-select sm" value={state.rows} onChange={(e) => resize(state.cols, e.target.value)} aria-label="РЯДІВ">
-                  {Array.from({ length: 19 }, (_, i) => i + 2).map((n) => <option key={n} value={n}>{n}</option>)}
+                  {Array.from({ length: MAX_ROWS - 1 }, (_, i) => i + 2).map((n) => <option key={n} value={n}>{n}</option>)}
                 </select>
               </Field>
+              <Range label="ШИРИНА ГЕКСА" min={HEX_W.min} max={HEX_W.max} step={2} value={state.hexW} onChange={(v) => set({ hexW: v })} />
+              <Range label="ВИСОТА ГЕКСА" min={HEX_H.min} max={HEX_H.max} step={2} value={state.hexH} onChange={(v) => set({ hexH: v })} />
               <Field label="ПІВНІЧ">
                 <input className="ss-input sm" value={state.edges.n} onChange={(e) => set({ edges: { ...state.edges, n: e.target.value } })} aria-label="ПІВНІЧ" />
               </Field>
@@ -701,6 +771,27 @@ export default function GmSectorSection() {
               </Field>
               <span className="lbl">НОТАТКИ</span>
               <textarea className="ss-input" rows={6} value={state.notes} onChange={(e) => set({ notes: e.target.value })} aria-label="НОТАТКИ" />
+            </div>
+          )}
+
+          {tab === 'look' && (
+            <div className="ss-mapgen-pad">
+              <Field label="СТИЛЬ">
+                <select className="ss-select sm" value={state.look} onChange={(e) => applyLook(e.target.value)} aria-label="СТИЛЬ">
+                  {SECTOR_LOOKS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+                </select>
+              </Field>
+              <div className="ss-biome-group">
+                <div className="gh">КОЛЬОРИ</div>
+                <div className="ss-sector-colors">
+                  {COLOR_KEYS.map(({ k, label }) => (
+                    <ColorField key={k} label={label} value={pal[k]} onChange={(v) => setColor(k, v)} />
+                  ))}
+                </div>
+              </div>
+              <div className="acts">
+                <button type="button" className="btn-ghost" disabled={!Object.keys(state.colors).length} onClick={() => set({ colors: {} })}>СКИНУТИ КОЛЬОРИ</button>
+              </div>
             </div>
           )}
         </Panel>

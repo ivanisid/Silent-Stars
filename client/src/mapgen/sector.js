@@ -1,17 +1,33 @@
 // Мапа сектора: гекси з плоским верхом, колонки зверху вниз (0101 — лівий верхній, парні
 // колонки зсунуті на півгекса вниз), світи в гексах, маршрути між світами, кордони фракцій
 // по краях гексів, назви сусідніх секторів по краях, нотатки під мапою.
-// Кольори — палітра з theme.css (--sector-*), яку читає редактор.
+// Кольори — палітра стилю з theme.css (--sector-*) з правками ГМа поверх, її збирає редактор.
 
-export const HEX = 60; // радіус гекса в px полотна
+export const HEX_W = { min: 70, max: 220, def: 120 }; // ширина гекса (між кутами), px полотна
+export const HEX_H = { min: 60, max: 200, def: 104 }; // висота гекса (між гранями), px полотна
 const M = 64; // поле навколо сітки для назв сусідів
 const TITLE = 64;
 const SQ3 = Math.sqrt(3);
 const TAU = Math.PI * 2;
-// Назви й нотатки пишуть українською: Rajdhani без кирилиці, тож — системний шрифт із кирилицею.
-const SANS = "'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
-const NAME_FONT = `600 17px ${SANS}`;
+// Назви й нотатки пишуть українською: Rajdhani без кирилиці, тож — системні шрифти з кирилицею.
+const FONTS = {
+  sans: "'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+  serif: "Georgia, 'Times New Roman', 'DejaVu Serif', serif",
+  mono: "Consolas, 'DejaVu Sans Mono', 'Courier New', monospace",
+};
 const MONO = "'Share Tech Mono', monospace";
+
+// Стилі мапи: кольори — класи .ss-sector-look-<id> у theme.css, тут — решта вигляду.
+// frame — штрих рамки поля (порожній — суцільна), glow — світіння маршрутів і кордонів,
+// grid — товщина ліній сітки, fill — прозорість заливки територій.
+export const SECTOR_LOOKS = [
+  { id: 'standard', label: 'СТАНДАРТ', font: 'sans', frame: [4, 4], glow: true, grid: 1.2, fill: 0.14 },
+  { id: 'print', label: 'ДРУК', font: 'serif', frame: [], glow: false, grid: 1, fill: 0.18 },
+  { id: 'blueprint', label: 'КРЕСЛЕННЯ', font: 'sans', frame: [10, 6], glow: false, grid: 1, fill: 0.16 },
+  { id: 'terminal', label: 'ТЕРМІНАЛ', font: 'mono', frame: [2, 5], glow: true, grid: 1, fill: 0.12 },
+  { id: 'imperial', label: 'ІМПЕРІЯ', font: 'serif', frame: [], glow: false, grid: 1.4, fill: 0.16 },
+];
+export const lookOf = (id) => SECTOR_LOOKS.find((l) => l.id === id) || SECTOR_LOOKS[0];
 
 export const WORLD_KINDS = [
   { id: 'planet', label: 'ПЛАНЕТА' },
@@ -30,27 +46,39 @@ export const ROUTE_STYLES = [
 
 export const hexId = (c, r) => `${String(c + 1).padStart(2, '0')}${String(r + 1).padStart(2, '0')}`;
 
-export function gridSize(cols, rows) {
-  return { w: 1.5 * HEX * cols + 0.5 * HEX, h: SQ3 * HEX * (rows + 0.5) };
+// Геометрія гекса: hw — половина ширини (центр–кут), hh — половина висоти (центр–грань),
+// u — радіус правильного гекса, що вміщається, k — масштаб значків і шрифтів відносно гекса 60px.
+export function geom(s) {
+  const hw = (s.hexW || HEX_W.def) / 2;
+  const hh = (s.hexH || HEX_H.def) / 2;
+  const u = Math.min(hw, (hh * 2) / SQ3);
+  return { hw, hh, u, k: u / 60 };
 }
 
-export function hexCenter(c, r) {
-  return { x: M + HEX + c * 1.5 * HEX, y: TITLE + M + (SQ3 / 2) * HEX * (1 + 2 * r + (c & 1)) };
+export function gridSize(s) {
+  const { hw, hh } = geom(s);
+  return { w: 1.5 * hw * s.cols + 0.5 * hw, h: hh * (2 * s.rows + 1) };
+}
+
+export function hexCenter(G, c, r) {
+  return { x: M + G.hw + c * 1.5 * G.hw, y: TITLE + M + G.hh * (1 + 2 * r + (c & 1)) };
 }
 
 // Розмір полотна: сітка, поля, блок нотаток (висота залежить від тексту).
-export function canvasSize(cols, rows, notesH) {
-  const g = gridSize(cols, rows);
+export function canvasSize(s, notesH) {
+  const g = gridSize(s);
   return { W: Math.ceil(g.w + 2 * M), H: Math.ceil(TITLE + g.h + 2 * M + notesH) };
 }
 
-export function hitHex(x, y, cols, rows) {
+export function hitHex(s, x, y) {
+  const G = geom(s);
+  const ry = (G.hh * 2) / SQ3;
   let best = null;
-  let bd = HEX * HEX * 0.76;
-  for (let c = 0; c < cols; c++) {
-    for (let r = 0; r < rows; r++) {
-      const p = hexCenter(c, r);
-      const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+  let bd = 0.76;
+  for (let c = 0; c < s.cols; c++) {
+    for (let r = 0; r < s.rows; r++) {
+      const p = hexCenter(G, c, r);
+      const d = ((p.x - x) / G.hw) ** 2 + ((p.y - y) / ry) ** 2;
       if (d < bd) {
         bd = d;
         best = { c, r };
@@ -60,11 +88,17 @@ export function hitHex(x, y, cols, rows) {
   return best;
 }
 
-function hexPath(ctx, x, y, s) {
+// Кут k гекса з відступом inset усередину.
+function corner(G, x, y, k, inset = 0) {
+  const a = (k * TAU) / 6;
+  return [x + Math.cos(a) * (G.hw - inset), y + ((Math.sin(a) * 2) / SQ3) * (G.hh - inset)];
+}
+
+function hexPath(ctx, G, x, y, inset = 0) {
   for (let k = 0; k <= 6; k++) {
-    const a = (k * TAU) / 6;
-    if (k) ctx.lineTo(x + Math.cos(a) * s, y + Math.sin(a) * s);
-    else ctx.moveTo(x + Math.cos(a) * s, y + Math.sin(a) * s);
+    const [px, py] = corner(G, x, y, k, inset);
+    if (k) ctx.lineTo(px, py);
+    else ctx.moveTo(px, py);
   }
 }
 
@@ -95,13 +129,13 @@ function wrap(ctx, text, width) {
   return out;
 }
 
-const NOTE_FONT = `500 16px ${SANS}`;
 const NOTE_LINE = 25;
+const noteFont = (s) => `500 16px ${FONTS[lookOf(s.look).font]}`;
 
 // Висота блока нотаток і легенди фракцій під сіткою.
 export function notesHeight(ctx, s) {
-  const { w } = gridSize(s.cols, s.rows);
-  ctx.font = NOTE_FONT;
+  const { w } = gridSize(s);
+  ctx.font = noteFont(s);
   const lines = s.notes.trim() ? wrap(ctx, s.notes, w - 32).length : 0;
   const named = s.factions.filter((f) => f.name.trim()).length;
   let h = 0;
@@ -122,8 +156,8 @@ function star(ctx, x, y, r) {
   ctx.fill();
 }
 
-function pill(ctx, text, x, y, c, vertical) {
-  ctx.font = `700 14px ${SANS}`;
+function pill(ctx, text, x, y, c, vertical, font) {
+  ctx.font = `700 14px ${font}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   if (vertical) {
@@ -155,7 +189,14 @@ function pill(ctx, text, x, y, c, vertical) {
 // s — стан мапи; c — палітра; ui — { selected: {c, r}, hover: {c, r}, routeFrom: worldId } або null.
 export function drawSector(ctx, s, c, title, ui) {
   const { cols, rows } = s;
-  const g = gridSize(cols, rows);
+  const G = geom(s);
+  const { hw, hh, u } = G;
+  const L = lookOf(s.look);
+  const FONT = FONTS[L.font];
+  const NOTE_FONT = noteFont(s);
+  const fs = (n) => Math.max(10, Math.round(n * G.k));
+  const at = (cc, rr) => hexCenter(G, cc, rr);
+  const g = gridSize(s);
   const W = ctx.canvas.width;
   const H = ctx.canvas.height;
   ctx.save();
@@ -167,7 +208,7 @@ export function drawSector(ctx, s, c, title, ui) {
   // Назва.
   if (title.trim()) {
     ctx.fillStyle = c.ink;
-    ctx.font = `700 26px ${SANS}`;
+    ctx.font = `700 26px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(title.trim(), W / 2, TITLE / 2 + 6);
@@ -177,7 +218,7 @@ export function drawSector(ctx, s, c, title, ui) {
   ctx.fillStyle = c.field;
   ctx.strokeStyle = c.edge;
   ctx.lineWidth = 1.5;
-  ctx.setLineDash([4, 4]);
+  ctx.setLineDash(L.frame);
   ctx.beginPath();
   ctx.roundRect(gx - 24, gy - 24, g.w + 48, g.h + 48, 12);
   ctx.fill();
@@ -190,15 +231,15 @@ export function drawSector(ctx, s, c, title, ui) {
 
   // Території: м'яка заливка.
   if (s.show.borders) {
-    ctx.globalAlpha = 0.14;
+    ctx.globalAlpha = L.fill;
     for (let cc = 0; cc < cols; cc++) {
       for (let rr = 0; rr < rows; rr++) {
         const o = owner(cc, rr);
         if (!o || !fcolor.has(o)) continue;
-        const p = hexCenter(cc, rr);
+        const p = at(cc, rr);
         ctx.fillStyle = fcolor.get(o);
         ctx.beginPath();
-        hexPath(ctx, p.x, p.y, HEX);
+        hexPath(ctx, G, p.x, p.y);
         ctx.fill();
       }
     }
@@ -207,23 +248,23 @@ export function drawSector(ctx, s, c, title, ui) {
 
   // Сітка й номери.
   ctx.strokeStyle = c.hex;
-  ctx.lineWidth = 1.2;
+  ctx.lineWidth = L.grid;
   ctx.beginPath();
   for (let cc = 0; cc < cols; cc++) {
     for (let rr = 0; rr < rows; rr++) {
-      const p = hexCenter(cc, rr);
-      hexPath(ctx, p.x, p.y, HEX);
+      const p = at(cc, rr);
+      hexPath(ctx, G, p.x, p.y);
     }
   }
   ctx.stroke();
   ctx.fillStyle = c.num;
-  ctx.font = `13px ${MONO}`;
+  ctx.font = `${fs(13)}px ${MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (let cc = 0; cc < cols; cc++) {
     for (let rr = 0; rr < rows; rr++) {
-      const p = hexCenter(cc, rr);
-      ctx.fillText(hexId(cc, rr), p.x, p.y - HEX * 0.7);
+      const p = at(cc, rr);
+      ctx.fillText(hexId(cc, rr), p.x, p.y - hh * 0.8);
     }
   }
 
@@ -235,19 +276,21 @@ export function drawSector(ctx, s, c, title, ui) {
       for (let rr = 0; rr < rows; rr++) {
         const o = owner(cc, rr);
         if (!o || !fcolor.has(o)) continue;
-        const p = hexCenter(cc, rr);
+        const p = at(cc, rr);
         ctx.strokeStyle = fcolor.get(o);
+        if (L.glow) {
+          ctx.shadowColor = fcolor.get(o);
+          ctx.shadowBlur = 6;
+        }
         ctx.beginPath();
         for (let k = 0; k < 6; k++) {
           const [nc, nr] = neighbor(cc, rr, k);
           if (owner(nc, nr) === o) continue;
-          const a0 = (k * TAU) / 6;
-          const a1 = ((k + 1) * TAU) / 6;
-          const q = HEX - 2;
-          ctx.moveTo(p.x + Math.cos(a0) * q, p.y + Math.sin(a0) * q);
-          ctx.lineTo(p.x + Math.cos(a1) * q, p.y + Math.sin(a1) * q);
+          ctx.moveTo(...corner(G, p.x, p.y, k, 2));
+          ctx.lineTo(...corner(G, p.x, p.y, k + 1, 2));
         }
         ctx.stroke();
+        ctx.shadowBlur = 0;
       }
     }
   }
@@ -255,21 +298,21 @@ export function drawSector(ctx, s, c, title, ui) {
   // Виділений і наведений гекс.
   const mark = (h, color, wd) => {
     if (!h) return;
-    const p = hexCenter(h.c, h.r);
+    const p = at(h.c, h.r);
     ctx.strokeStyle = color;
     ctx.lineWidth = wd;
     ctx.beginPath();
-    hexPath(ctx, p.x, p.y, HEX - 1);
+    hexPath(ctx, G, p.x, p.y, 1);
     ctx.stroke();
   };
   if (ui) {
     mark(ui.hover, c.hover, 2);
     if (ui.selected) {
-      const p = hexCenter(ui.selected.c, ui.selected.r);
+      const p = at(ui.selected.c, ui.selected.r);
       ctx.globalAlpha = 0.18;
       ctx.fillStyle = c.select;
       ctx.beginPath();
-      hexPath(ctx, p.x, p.y, HEX - 1);
+      hexPath(ctx, G, p.x, p.y, 1);
       ctx.fill();
       ctx.globalAlpha = 1;
       mark(ui.selected, c.select, 3);
@@ -284,12 +327,14 @@ export function drawSector(ctx, s, c, title, ui) {
       const a = byId.get(rt.a);
       const b = byId.get(rt.b);
       if (!a || !b) continue;
-      const pa = hexCenter(a.c, a.r);
-      const pb = hexCenter(b.c, b.r);
+      const pa = at(a.c, a.r);
+      const pb = at(b.c, b.r);
       ctx.strokeStyle = rt.color || c.route;
       ctx.setLineDash(rt.style === 'dashed' ? [12, 9] : []);
-      ctx.shadowColor = rt.color || c.route;
-      ctx.shadowBlur = 8;
+      if (L.glow) {
+        ctx.shadowColor = rt.color || c.route;
+        ctx.shadowBlur = 8;
+      }
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(pa.x, pa.y);
@@ -301,8 +346,8 @@ export function drawSector(ctx, s, c, title, ui) {
     if (ui?.routeFrom && ui.hover) {
       const a = byId.get(ui.routeFrom);
       if (a) {
-        const pa = hexCenter(a.c, a.r);
-        const pb = hexCenter(ui.hover.c, ui.hover.r);
+        const pa = at(a.c, a.r);
+        const pb = at(ui.hover.c, ui.hover.r);
         ctx.strokeStyle = c.select;
         ctx.setLineDash([6, 6]);
         ctx.lineWidth = 2;
@@ -317,29 +362,29 @@ export function drawSector(ctx, s, c, title, ui) {
 
   // Світи.
   for (const w of s.worlds) {
-    const p = hexCenter(w.c, w.r);
+    const p = at(w.c, w.r);
     const bx = p.x;
     const by = p.y + 2;
     if (w.zone === 'amber' || w.zone === 'red') {
       ctx.strokeStyle = w.zone === 'red' ? c.red : c.amber;
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(p.x, p.y + 2, HEX * 0.72, 0, TAU);
+      ctx.ellipse(p.x, p.y + 2, hw * 0.72, hh * 0.8, 0, 0, TAU);
       ctx.stroke();
     }
     ctx.fillStyle = c.bg;
     ctx.beginPath();
-    ctx.arc(bx, by, HEX * 0.25, 0, TAU);
+    ctx.arc(bx, by, u * 0.25, 0, TAU);
     ctx.fill();
     ctx.fillStyle = w.color || c.ink;
     if (w.kind === 'belt') {
       for (const [dx, dy, rr] of [[-0.1, -0.1, 0.07], [0.1, -0.02, 0.06], [-0.04, 0.12, 0.065], [0.12, 0.15, 0.045]]) {
         ctx.beginPath();
-        ctx.arc(bx + dx * HEX, by + dy * HEX, rr * HEX, 0, TAU);
+        ctx.arc(bx + dx * u, by + dy * u, rr * u, 0, TAU);
         ctx.fill();
       }
     } else if (w.kind === 'station') {
-      const q = HEX * 0.15;
+      const q = u * 0.15;
       ctx.beginPath();
       ctx.moveTo(bx, by - q);
       ctx.lineTo(bx + q, by);
@@ -349,46 +394,47 @@ export function drawSector(ctx, s, c, title, ui) {
       ctx.fill();
     } else {
       ctx.beginPath();
-      ctx.arc(bx, by, HEX * 0.17, 0, TAU);
+      ctx.arc(bx, by, u * 0.17, 0, TAU);
       ctx.fill();
     }
     // Клас, газовий гігант, база.
-    const ly = p.y - HEX * 0.36;
+    const ly = p.y - hh * 0.42;
     ctx.fillStyle = c.ink;
-    ctx.font = `700 19px ${SANS}`;
+    ctx.font = `700 ${fs(19)}px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (w.cls) ctx.fillText(w.cls, p.x, ly);
     if (w.gas) {
       ctx.beginPath();
-      ctx.arc(p.x + HEX * 0.24, ly + 1, HEX * 0.07, 0, TAU);
+      ctx.arc(p.x + u * 0.24, ly + 1, u * 0.07, 0, TAU);
       ctx.fill();
     }
-    if (w.base) star(ctx, p.x - HEX * 0.25, ly + 1, HEX * 0.1);
+    if (w.base) star(ctx, p.x - u * 0.25, ly + 1, u * 0.1);
     if (w.capital) {
       ctx.fillStyle = c.capital;
       const tx = bx;
-      const ty = by + HEX * 0.3;
+      const ty = by + u * 0.3;
+      const q = 6 * G.k;
       ctx.beginPath();
-      ctx.moveTo(tx, ty - 6);
-      ctx.lineTo(tx + 6, ty + 5);
-      ctx.lineTo(tx - 6, ty + 5);
+      ctx.moveTo(tx, ty - q);
+      ctx.lineTo(tx + q, ty + q * 0.85);
+      ctx.lineTo(tx - q, ty + q * 0.85);
       ctx.closePath();
       ctx.fill();
     }
     if (w.tag) {
       ctx.fillStyle = c.dim;
-      ctx.font = `13px ${MONO}`;
+      ctx.font = `${fs(13)}px ${MONO}`;
       ctx.textAlign = 'left';
-      ctx.fillText(w.tag, bx + HEX * 0.24, by + HEX * 0.17);
+      ctx.fillText(w.tag, bx + u * 0.24, by + u * 0.17);
     }
     if (w.name) {
-      ctx.font = NAME_FONT;
+      ctx.font = `600 ${fs(17)}px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.lineJoin = 'round';
       ctx.lineWidth = 4;
       ctx.strokeStyle = c.bg;
-      const ny = p.y + HEX * 0.58;
+      const ny = p.y + hh * 0.67;
       ctx.strokeText(w.name, p.x, ny);
       ctx.fillStyle = w.capital ? c.capital : c.ink;
       ctx.fillText(w.name, p.x, ny);
@@ -397,10 +443,10 @@ export function drawSector(ctx, s, c, title, ui) {
 
   // Сусідні сектори.
   const lc = { bg: c.bg, edge: c.edge, ink: c.dim };
-  if (s.edges.n.trim()) pill(ctx, s.edges.n.trim(), gx + g.w / 2, gy - 24, lc);
-  if (s.edges.s.trim()) pill(ctx, s.edges.s.trim(), gx + g.w / 2, gy + g.h + 24, lc);
-  if (s.edges.w.trim()) pill(ctx, s.edges.w.trim(), gx - 24, gy + g.h / 2, lc, true);
-  if (s.edges.e.trim()) pill(ctx, s.edges.e.trim(), gx + g.w + 24, gy + g.h / 2, lc, true);
+  if (s.edges.n.trim()) pill(ctx, s.edges.n.trim(), gx + g.w / 2, gy - 24, lc, false, FONT);
+  if (s.edges.s.trim()) pill(ctx, s.edges.s.trim(), gx + g.w / 2, gy + g.h + 24, lc, false, FONT);
+  if (s.edges.w.trim()) pill(ctx, s.edges.w.trim(), gx - 24, gy + g.h / 2, lc, true, FONT);
+  if (s.edges.e.trim()) pill(ctx, s.edges.e.trim(), gx + g.w + 24, gy + g.h / 2, lc, true, FONT);
 
   // Фракції й нотатки.
   let y = gy + g.h + M;
@@ -426,10 +472,12 @@ export function drawSector(ctx, s, c, title, ui) {
     ctx.fillStyle = c.field;
     ctx.strokeStyle = c.edge;
     ctx.lineWidth = 1.5;
+    ctx.setLineDash(L.frame);
     ctx.beginPath();
     ctx.roundRect(gx - 24, y, g.w + 48, h, 10);
     ctx.fill();
     ctx.stroke();
+    ctx.setLineDash([]);
     ctx.fillStyle = c.note;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
