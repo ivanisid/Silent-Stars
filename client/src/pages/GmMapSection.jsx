@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { Msg, Panel, useConfirm } from '../components/kit.jsx';
-import { BIOMES, DEFAULT_SHARES } from '../mapgen/biomes.js';
+import { BIOMES, DEFAULT_SHARES, PATTERN_GAP } from '../mapgen/biomes.js';
 import { EDIT_H, EDIT_STEP, EDIT_W, GEN_VERSION, H, W } from '../mapgen/generate.js';
 import {
   FACTION_LOOK, TH, TR, TW, ZONE_LOOK, clearFaction, decodeTerr, drawBrush, drawCoastDash, drawShapeDraft, fillPolygon, drawFactionNames, drawFactions, drawLabels, drawRivers, encodeTerr,
@@ -680,6 +680,8 @@ export default function GmMapSection() {
         fill: state.decor.fill,
         marks: state.decor.marks,
         edges: state.decor.edges,
+        patternSize: state.decor.size / 100,
+        patternGap: PATTERN_GAP / Math.sqrt(state.decor.density / 100),
       };
       const defs = biomes.map((b) => {
         const s = styleOf(b.id);

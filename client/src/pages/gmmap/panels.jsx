@@ -413,7 +413,7 @@ export function DecorPanel({ look, setLook, decor: d, setDecor, reset }) {
             <span className="lbl">ПОЗНАЧЕННЯ</span>
             <Pick label="ПОЗНАЧЕННЯ" value={d.marks} onChange={(v) => setDecor({ marks: v })} options={[{ id: 'symbols', label: 'ЗНАЧКИ' }, { id: 'texture', label: 'ВІЗЕРУНКИ' }, { id: 'none', label: 'БЕЗ ПОЗНАЧЕНЬ' }]} />
           </div>
-          {(d.marks === 'symbols' || d.mountains) && (
+          {(d.marks !== 'none' || d.mountains) && (
             <>
               <Range label="РОЗМІР" value={d.size} min={60} max={200} onChange={(v) => setDecor({ size: v })} />
               <Range label="ЩІЛЬНІСТЬ" value={d.density} min={30} max={250} onChange={(v) => setDecor({ density: v })} />
