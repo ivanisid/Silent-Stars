@@ -1478,6 +1478,7 @@ export default function GmMapSection() {
               setBrush={setBrush}
               clearPaint={clearPaint}
               hasPaint={state.paintIds.length > 0}
+              paintIds={state.paintIds}
             />
           )}
           {tab === 'relief' && (

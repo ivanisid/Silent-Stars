@@ -2205,7 +2205,8 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 .ss-mapgen-pad .row.chk { grid-template-columns: max-content minmax(0, 1fr); }
 .ss-mapgen-pad .row.chk > .ss-colorf { min-width: 118px; }
 .ss-mapgen .acts { display: flex; flex-wrap: wrap; gap: 6px; }
-.ss-mapgen-foot { padding: 6px 14px 12px; }
+.ss-mapgen-foot { display: flex; flex-direction: column; gap: 6px; padding: 6px 14px 12px; }
+.ss-mapgen-foot .ss-select { width: 100%; }
 .ss-mapgen-foot .btn-ghost { width: 100%; }
 .ss-faction-list { display: flex; flex-direction: column; }
 .ss-faction { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px; align-items: center; padding: 6px 14px; border-left: 2px solid transparent; }

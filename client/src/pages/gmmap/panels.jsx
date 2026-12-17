@@ -144,16 +144,37 @@ function worldOf(shares) {
 
 export function BiomesPanel({
   seedText, setSeedText, applySeed, newSeed, shape, setShape, marks, biomes, styleOf, overridden, shares, setShare, api,
-  setWorld, reshuffle, bioTool, setBioTool, bioBrush, setBioBrush, brush, setBrush, clearPaint, hasPaint,
+  setWorld, reshuffle, bioTool, setBioTool, bioBrush, setBioBrush, brush, setBrush, clearPaint, hasPaint, paintIds,
 }) {
   const [open, setOpen] = useState(null);
+  // У списку — лише біоми на мапі (частка > 0 або домальовані пензлем); біом, якому щойно
+  // зменшили частку до 0, лишається до наступного відкриття вкладки, щоб рядок не зникав під рукою.
+  const [keep, setKeep] = useState(() => new Set());
+  const touch = (id) => setKeep((k) => (k.has(id) ? k : new Set(k).add(id)));
+  const shown = (b) => (shares[b.id] || 0) > 0 || paintIds.includes(b.id) || keep.has(b.id) || open === b.id;
+  const onShare = (id, v) => {
+    touch(id);
+    setShare(id, v);
+  };
+  const ADD_SHARE = 10;
+  const add = (id) => {
+    if (!id) return;
+    touch(id);
+    setShare(id, ADD_SHARE);
+  };
   const groups = [
     { key: 'real', title: 'ПРИРОДНІ' },
     { key: 'lore', title: 'ЛОР' },
     { key: 'space', title: 'БЕЗПОВІТРЯНІ' },
     { key: 'custom', title: 'ВЛАСНІ' },
   ];
-  const create = () => setOpen(api.duplicate('grass'));
+  const create = () => {
+    const id = api.duplicate('grass');
+    touch(id);
+    setShare(id, ADD_SHARE);
+    setOpen(id);
+  };
+  const hidden = biomes.filter((b) => !shown(b));
   return (
     <>
       <div className="ss-mapgen-seed">
@@ -178,7 +199,7 @@ export function BiomesPanel({
       </div>
       <div className="ss-mapgen-seed">
         <span className="lbl">СВІТ</span>
-        <select className="ss-select sm" value={worldOf(shares)} onChange={(e) => setWorld(WORLD_PRESETS.find((w) => w.id === e.target.value))} aria-label="СВІТ">
+        <select className="ss-select sm" value={worldOf(shares)} onChange={(e) => { setKeep(new Set()); setOpen(null); setWorld(WORLD_PRESETS.find((w) => w.id === e.target.value)); }} aria-label="СВІТ">
           {!worldOf(shares) && <option value="">ВЛАСНИЙ</option>}
           {WORLD_PRESETS.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
         </select>
@@ -210,7 +231,7 @@ export function BiomesPanel({
         {hasPaint && <button type="button" className="btn-ghost" onClick={clearPaint}>ОЧИСТИТИ МАЗКИ</button>}
       </div>
       {groups.map((g) => {
-        const list = biomes.filter((b) => b.group === g.key);
+        const list = biomes.filter((b) => b.group === g.key && shown(b));
         if (!list.length) return null;
         return (
           <div key={g.key} className="ss-biome-group">
@@ -224,7 +245,7 @@ export function BiomesPanel({
                 value={shares[b.id] || 0}
                 open={open === b.id}
                 onToggle={() => setOpen(open === b.id ? null : b.id)}
-                onShare={setShare}
+                onShare={onShare}
                 editor={
                   <BiomeEditor
                     biome={b}
@@ -244,6 +265,20 @@ export function BiomesPanel({
         );
       })}
       <div className="ss-mapgen-foot">
+        {hidden.length > 0 && (
+          <select className="ss-select sm" value="" onChange={(e) => add(e.target.value)} aria-label="ДОДАТИ БІОМ">
+            <option value="">+ ДОДАТИ БІОМ</option>
+            {groups.map((g) => {
+              const list = hidden.filter((b) => b.group === g.key);
+              if (!list.length) return null;
+              return (
+                <optgroup key={g.key} label={g.title}>
+                  {list.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                </optgroup>
+              );
+            })}
+          </select>
+        )}
         <button type="button" className="btn-ghost" onClick={create}>+ ВЛАСНИЙ БІОМ</button>
       </div>
     </>
