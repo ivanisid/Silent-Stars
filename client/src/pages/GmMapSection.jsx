@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PageHeader, PageShell, Panel } from '../components/kit.jsx';
+import { Panel } from '../components/kit.jsx';
 import { BIOMES, DEFAULT_SHARES, patternCov } from '../mapgen/biomes.js';
 import { H, W } from '../mapgen/generate.js';
 import { rng, simplex } from '../mapgen/noise.js';
 
-// Генератор континентів. Обчислення — у воркері (mapgen/worker.js); тут — частки біомів,
+// ГМ-панель → МАПИ: генератор континентів. Обчислення — у воркері (mapgen/worker.js); тут — частки біомів,
 // seed і домальовування поверх растра: річки й сітка. Кольори — змінні --map-* з theme.css.
 // Частки завжди в сумі 100: зміна одного біому пропорційно перерозподіляє решту.
 
@@ -145,7 +145,7 @@ function BiomeRow({ biome, value, onChange }) {
   );
 }
 
-export default function MapPage() {
+export default function GmMapSection() {
   const [state, setState] = useState(loadState);
   const [seedText, setSeedText] = useState(() => String(state.seed));
   const [busy, setBusy] = useState(false);
@@ -226,39 +226,36 @@ export default function MapPage() {
   ];
 
   return (
-    <PageShell>
-      <PageHeader section="ІНСТРУМЕНТИ" title="ГЕНЕРАТОР МАП" />
-      <div className="ss-mapgen">
-        <Panel title="БІОМИ" className="ss-mapgen-side">
-          <div className="ss-mapgen-seed">
-            <span className="lbl">SEED</span>
-            <input
-              className="ss-input sm num"
-              type="text"
-              inputMode="numeric"
-              value={seedText}
-              onChange={(e) => setSeedText(e.target.value.replace(/\D/g, ''))}
-              onBlur={applySeed}
-              onKeyDown={(e) => { if (e.key === 'Enter') applySeed(); }}
-              aria-label="SEED"
-            />
-            <button type="button" className="btn-ghost" onClick={newSeed}>НОВИЙ</button>
+    <div className="ss-mapgen">
+      <Panel title="БІОМИ" className="ss-mapgen-side">
+        <div className="ss-mapgen-seed">
+          <span className="lbl">SEED</span>
+          <input
+            className="ss-input sm num"
+            type="text"
+            inputMode="numeric"
+            value={seedText}
+            onChange={(e) => setSeedText(e.target.value.replace(/\D/g, ''))}
+            onBlur={applySeed}
+            onKeyDown={(e) => { if (e.key === 'Enter') applySeed(); }}
+            aria-label="SEED"
+          />
+          <button type="button" className="btn-ghost" onClick={newSeed}>НОВИЙ</button>
+        </div>
+        {groups.map((g) => (
+          <div key={g.key} className="ss-biome-group">
+            <div className="gh">{g.title}</div>
+            {BIOMES.filter((b) => b.group === g.key).map((b) => (
+              <BiomeRow key={b.id} biome={b} value={state.shares[b.id] || 0} onChange={setShare} />
+            ))}
           </div>
-          {groups.map((g) => (
-            <div key={g.key} className="ss-biome-group">
-              <div className="gh">{g.title}</div>
-              {BIOMES.filter((b) => b.group === g.key).map((b) => (
-                <BiomeRow key={b.id} biome={b} value={state.shares[b.id] || 0} onChange={setShare} />
-              ))}
-            </div>
-          ))}
-        </Panel>
-        <Panel title="КОНТИНЕНТ" right={<button type="button" className="btn" onClick={download} disabled={busy}>ЗБЕРЕГТИ PNG</button>}>
-          <div className={`ss-mapgen-view${busy ? ' busy' : ''}`}>
-            <canvas ref={canvasRef} width={W} height={H} />
-          </div>
-        </Panel>
-      </div>
-    </PageShell>
+        ))}
+      </Panel>
+      <Panel title="КОНТИНЕНТ" right={<button type="button" className="btn" onClick={download} disabled={busy}>ЗБЕРЕГТИ PNG</button>}>
+        <div className={`ss-mapgen-view${busy ? ' busy' : ''}`}>
+          <canvas ref={canvasRef} width={W} height={H} />
+        </div>
+      </Panel>
+    </div>
   );
 }
