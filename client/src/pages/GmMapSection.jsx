@@ -274,22 +274,12 @@ function loadDraft() {
   return { state, terr, meta: { mapId: s?.mapId || null, title: s?.title || '' } };
 }
 
-function rebalance(shares, ids, id, value) {
+// Частки біомів — незалежні ваги 0–100; площа біома = вага / сума ваг.
+function setWeight(shares, id, value) {
   const v = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
-  const others = ids.filter((k) => k !== id && shares[k] > 0);
-  const total = others.reduce((s, k) => s + shares[k], 0);
-  if (total === 0) return { [id]: 100 };
-  const rest = 100 - v;
-  const parts = others.map((k) => {
-    const x = (shares[k] * rest) / total;
-    return { k, n: Math.floor(x), f: x - Math.floor(x) };
-  });
-  let left = rest - parts.reduce((s, p) => s + p.n, 0);
-  [...parts].sort((a, b) => b.f - a.f).forEach((p) => {
-    if (left > 0) { p.n++; left--; }
-  });
-  const out = { [id]: v };
-  parts.forEach((p) => { if (p.n > 0) out[p.k] = p.n; });
+  const out = { ...shares };
+  if (v > 0) out[id] = v;
+  else delete out[id];
   return out;
 }
 
@@ -435,15 +425,9 @@ export default function GmMapSection() {
         const styles = { ...s.styles };
         delete styles[id];
         const shares = { ...s.shares };
-        const freed = shares[id] || 0;
         delete shares[id];
-        const next = { ...s, custom: s.custom.filter((c) => c.id !== id), styles, shares };
-        if (freed > 0) {
-          const ids = Object.keys(shares).filter((k) => shares[k] > 0);
-          if (ids.length) next.shares = rebalance(shares, ids, ids[0], shares[ids[0]] + freed);
-          else next.shares = { ...DEFAULT_SHARES };
-        }
-        return next;
+        const left = Object.keys(shares).some((k) => shares[k] > 0);
+        return { ...s, custom: s.custom.filter((c) => c.id !== id), styles, shares: left ? shares : { ...DEFAULT_SHARES } };
       }),
     }),
     [biomes, styleOf],
@@ -464,8 +448,8 @@ export default function GmMapSection() {
   }, [state.look]);
 
   const setShare = useCallback(
-    (id, v) => setState((s) => ({ ...s, shares: rebalance(s.shares, biomes.map((b) => b.id), id, v) })),
-    [biomes],
+    (id, v) => setState((s) => ({ ...s, shares: setWeight(s.shares, id, v) })),
+    [],
   );
 
   // ---------- малювання ----------
