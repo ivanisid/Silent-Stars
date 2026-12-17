@@ -27,7 +27,7 @@ import { BiomesPanel, FactionsPanel, LabelsPanel, MapsBar, WATER_KEYS, WaterPane
 // Типові кольори — змінні --map-* з theme.css. Частки біомів завжди в сумі 100.
 
 const STORE = 'ss-mapgen';
-const EDIT_KEYS = ['seed', 'shape', 'shares', 'styles', 'custom', 'water', 'factions', 'labels'];
+const EDIT_KEYS = ['seed', 'shape', 'look', 'shares', 'styles', 'custom', 'water', 'factions', 'labels'];
 const pickEdit = (s) => Object.fromEntries(EDIT_KEYS.map((k) => [k, s[k]]));
 const HISTORY_MAX = 100;
 const MERGE_MS = 700;
@@ -43,23 +43,94 @@ function toHex(raw) {
   const m = f.match(/[\d.]+/g) || [0, 0, 0];
   return `#${m.slice(0, 3).map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`;
 }
-const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const varHex = (name) => {
-  const v = cssVar(name);
-  return v ? toHex(v) : null;
-};
 const hexRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const rgbHex = (c) => `#${c.map((n) => Math.round(Math.min(255, Math.max(0, n))).toString(16).padStart(2, '0')).join('')}`;
 
-function defaultStyle(b) {
-  const v = (k) => varHex(`--map-b-${b.id}-${k}`);
-  const hi = v('hi') || '#ffffff';
-  return { lo: v('lo') || hi, mid: v('mid') || hi, hi, ink: v('ink') || '#000000', peak: v('peak') || hi, pattern: b.pattern, peaks: !!b.peaks };
+// Тонування кольору біому стилем мапи: насиченість і світлота в HSL, потім домішка тону.
+function tone(hex, t, ink) {
+  if (!t) return hex;
+  let [r, g, b] = hexRgb(hex).map((n) => n / 255);
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  let h = 0;
+  let s = 0;
+  let l = (mx + mn) / 2;
+  const d = mx - mn;
+  if (d > 0) {
+    s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (mx === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+  }
+  s = Math.min(1, s * t.sat);
+  l = Math.min(1, Math.max(0, l * (ink ? t.ink : t.light)));
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const ch = (k) => {
+    let x = h + k;
+    if (x < 0) x += 1;
+    if (x > 1) x -= 1;
+    if (x < 1 / 6) return p + (q - p) * 6 * x;
+    if (x < 1 / 2) return q;
+    if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
+    return p;
+  };
+  [r, g, b] = [ch(1 / 3), ch(0), ch(-1 / 3)];
+  const tint = hexRgb(t.tint);
+  return rgbHex([r, g, b].map((v, i) => v * 255 * (1 - t.amt) + tint[i] * t.amt));
+}
+
+// Повна палітра стилю мапи: змінні --map-* із theme.css, перекриті класом .ss-mapstyle-<id>.
+let probe = null;
+function readLook(look) {
+  if (!probe) {
+    probe = document.createElement('div');
+    probe.style.display = 'none';
+    document.body.appendChild(probe);
+  }
+  probe.className = look && look !== 'standard' ? `ss-mapstyle-${look}` : '';
+  const cs = getComputedStyle(probe);
+  const raw = (n) => cs.getPropertyValue(n).trim();
+  const hex = (n) => {
+    const v = raw(n);
+    return v ? toHex(v) : null;
+  };
+  const num = (n, d) => {
+    const v = parseFloat(raw(n));
+    return Number.isFinite(v) ? v : d;
+  };
+  const t = raw('--map-tone-sat')
+    ? { sat: num('--map-tone-sat', 1), light: num('--map-tone-light', 1), ink: num('--map-tone-ink', 1), tint: hex('--map-tone-tint') || '#ffffff', amt: num('--map-tone-amount', 0) }
+    : null;
+  const biomes = {};
+  for (const b of BIOMES) {
+    const v = (k) => hex(`--map-b-${b.id}-${k}`);
+    const hi = v('hi') || '#ffffff';
+    const c = { lo: v('lo') || hi, mid: v('mid') || hi, hi, ink: v('ink') || '#000000', peak: v('peak') || hi };
+    biomes[b.id] = {
+      lo: tone(c.lo, t), mid: tone(c.mid, t), hi: tone(c.hi, t), ink: tone(c.ink, t, true), peak: tone(c.peak, t),
+      pattern: b.pattern, peaks: !!b.peaks,
+    };
+  }
+  return {
+    biomes,
+    water: Object.fromEntries(WATER_KEYS.map((w) => [w.k, hex(w.v)])),
+    mtn: [1, 2, 3, 4, 5].map((i) => hex(`--map-mtn-${i}`)),
+    factions: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => hex(`--map-faction-${i}`) || '#000000'),
+    grid: raw('--map-grid'),
+    ink: raw('--map-label-ink'),
+    halo: raw('--map-label-halo'),
+    labelWater: raw('--map-label-water'),
+    select: raw('--map-select'),
+  };
 }
 
 function blankState() {
   return {
     seed: Math.floor(Math.random() * 1e9),
     shape: 'continent',
+    look: 'standard',
     shares: { ...DEFAULT_SHARES },
     styles: {},
     custom: [],
@@ -159,8 +230,9 @@ export default function GmMapSection() {
 
   // ---------- біоми й вода ----------
 
-  const defaults = useMemo(() => Object.fromEntries(BIOMES.map((b) => [b.id, defaultStyle(b)])), []);
-  const waterDefaults = useMemo(() => Object.fromEntries(WATER_KEYS.map((w) => [w.k, varHex(w.v)])), []);
+  const look = useMemo(() => readLook(state.look), [state.look]);
+  const defaults = look.biomes;
+  const waterDefaults = look.water;
   const water = useMemo(() => ({ ...waterDefaults, ...state.water }), [waterDefaults, state.water]);
 
   const biomes = useMemo(() => {
@@ -227,28 +299,28 @@ export default function GmMapSection() {
   // ---------- малювання ----------
 
   const live = useRef({});
-  live.current = { state, selected, tab, tool, brush, active, water, terrTick, meta };
+  live.current = { state, selected, tab, tool, brush, active, water, look, terrTick, meta };
 
   const compose = useCallback((ctx, exportMode = false) => {
     const L = live.current;
     if (!baseRef.current) return;
     ctx.drawImage(baseRef.current, 0, 0);
     if (L.state.show.factions) drawFactions(ctx, terrRef.current, L.state.factions, landRef.current);
-    drawGrid(ctx, cssVar('--map-grid'));
-    const halo = cssVar('--map-label-halo');
+    drawGrid(ctx, L.look.grid);
+    const halo = L.look.halo;
     if (L.state.show.factions && L.state.factions.length) {
       const centers = factionCenters(terrRef.current, L.state.factions, landRef.current, L.terrTick);
       drawFactionNames(ctx, L.state.factions, centers, halo);
     }
     if (L.state.show.labels) {
-      const c = { ink: cssVar('--map-label-ink'), halo, water: cssVar('--map-label-water'), select: cssVar('--map-select') };
+      const c = { ink: L.look.ink, halo, water: L.look.labelWater, select: L.look.select };
       const boxes = drawLabels(ctx, L.state.labels, c, exportMode || L.tab !== 'labels' ? null : L.selected);
       if (!exportMode) boxesRef.current = boxes;
     } else if (!exportMode) {
       boxesRef.current = [];
     }
     const h = hoverRef.current;
-    if (!exportMode && h && L.tab === 'factions') drawBrush(ctx, h.x, h.y, L.brush, cssVar('--map-select'));
+    if (!exportMode && h && L.tab === 'factions') drawBrush(ctx, h.x, h.y, L.brush, L.look.select);
   }, []);
 
   const frame = useRef(0);
@@ -322,7 +394,7 @@ export default function GmMapSection() {
     };
   }, [post, redraw]);
 
-  const genKey = JSON.stringify([state.seed, state.shape, state.shares, state.styles, state.custom, state.water]);
+  const genKey = JSON.stringify([state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water]);
   useEffect(() => {
     const t = setTimeout(() => {
       const pal = {
@@ -330,7 +402,7 @@ export default function GmMapSection() {
         seaDeep: hexRgb(water.seaDeep),
         lake: hexRgb(water.lake),
         coast: hexRgb(water.coast),
-        mtn: [1, 2, 3, 4, 5].map((i) => hexRgb(varHex(`--map-mtn-${i}`))),
+        mtn: look.mtn.map(hexRgb),
         biomes: {},
       };
       const defs = biomes.map((b) => {
@@ -363,7 +435,7 @@ export default function GmMapSection() {
   const snap = () => ({ state: pickEdit(live.current.state), terr: terrRef.current.slice(), tick: live.current.terrTick });
   const same = (a, b) => a.tick === b.tick && EDIT_KEYS.every((k) => a.state[k] === b.state[k]);
 
-  const editDeps = [state.seed, state.shape, state.shares, state.styles, state.custom, state.water, state.factions, state.labels, terrTick];
+  const editDeps = [state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water, state.factions, state.labels, terrTick];
   useEffect(() => {
     const h = hist.current;
     const cur = snap();
@@ -573,7 +645,7 @@ export default function GmMapSection() {
         let id = 1;
         while (used.has(id) && id < 255) id++;
         if (used.has(id)) return;
-        const color = varHex(`--map-faction-${(state.factions.length % 8) + 1}`) || '#000000';
+        const color = look.factions[state.factions.length % 8];
         setState((s) => ({ ...s, factions: [...s.factions, { id, name: '', color }] }));
         setActive(id);
         setTool('brush');
@@ -760,6 +832,8 @@ export default function GmMapSection() {
               newSeed={newSeed}
               shape={state.shape}
               setShape={(v) => setState((s) => ({ ...s, shape: v }))}
+              look={state.look}
+              setLook={(v) => setState((s) => ({ ...s, look: v }))}
               biomes={biomes}
               styleOf={styleOf}
               overridden={overridden}

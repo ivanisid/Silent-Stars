@@ -113,7 +113,7 @@ function BiomeRow({ biome, style, value, open, onToggle, onShare, editor }) {
   );
 }
 
-export function BiomesPanel({ seedText, setSeedText, applySeed, newSeed, shape, setShape, biomes, styleOf, overridden, shares, setShare, api }) {
+export function BiomesPanel({ seedText, setSeedText, applySeed, newSeed, shape, setShape, look, setLook, biomes, styleOf, overridden, shares, setShare, api }) {
   const [open, setOpen] = useState(null);
   const groups = [
     { key: 'real', title: 'ПРИРОДНІ' },
@@ -141,6 +141,12 @@ export function BiomesPanel({ seedText, setSeedText, applySeed, newSeed, shape, 
         <span className="lbl">ФОРМА</span>
         <select className="ss-select sm" value={shape} onChange={(e) => setShape(e.target.value)} aria-label="ФОРМА">
           {SHAPES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+        </select>
+      </div>
+      <div className="ss-mapgen-seed">
+        <span className="lbl">СТИЛЬ</span>
+        <select className="ss-select sm" value={look} onChange={(e) => setLook(e.target.value)} aria-label="СТИЛЬ">
+          {LOOKS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
         </select>
       </div>
       {groups.map((g) => {
@@ -184,6 +190,15 @@ export function BiomesPanel({ seedText, setSeedText, applySeed, newSeed, shape, 
 }
 
 // ---------------- ВОДА ----------------
+
+// Стилі мапи; кольори — класи .ss-mapstyle-<id> у theme.css.
+export const LOOKS = [
+  { id: 'standard', label: 'СТАНДАРТ' },
+  { id: 'parchment', label: 'ПЕРГАМЕНТ' },
+  { id: 'atlas', label: 'АТЛАС' },
+  { id: 'tactical', label: 'ТАКТИЧНИЙ' },
+  { id: 'rust', label: 'ІРЖА' },
+];
 
 export const WATER_KEYS = [
   { k: 'seaShallow', v: '--map-sea-shallow', label: 'МІЛИНА' },
