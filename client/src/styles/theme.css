@@ -2009,6 +2009,39 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
   --map-tone-sat: 0.8; --map-tone-light: 0.95; --map-tone-ink: 0.9; --map-tone-tint: #c8643c; --map-tone-amount: 0.38;
 }
 
+/* Прості стилі: --map-flat-land — заливка суші без смуг і візерунків, --map-flat-biome — домішка
+   кольору біому, --map-flat-contour / --map-flat-sea-contour — ізолінії висот і глибин,
+   --map-coast-dash — пунктир уздовж берега, --map-font-* — шрифти підписів. */
+.ss-mapstyle-night {
+  --map-sea-shallow: #0b0f17; --map-sea-deep: #05070b; --map-lake: #0b0f17; --map-coast: #7c86c4; --map-river: #6d7fd0;
+  --map-coast-dash: #6f78b8; --map-grid: #7c86c41f; --map-label-ink: #e6e9f2; --map-label-halo: #05070b;
+  --map-label-water: #8d97d6; --map-select: #ff5a5a; --map-faction-ink: #8d9fd0;
+  --map-flat-land: #151a24; --map-flat-biome: 0.35; --map-flat-contour: #1f2633;
+  --map-faction-1: #3d5a8a; --map-faction-2: #2e5e5a; --map-faction-3: #5a4a8a; --map-faction-4: #7a6a3a;
+  --map-faction-5: #3a6e7a; --map-faction-6: #6a3a5a; --map-faction-7: #4a6a3a; --map-faction-8: #5a5f6e;
+  --map-tone-sat: 0.5; --map-tone-light: 0.35; --map-tone-ink: 0.5; --map-tone-tint: #151a24; --map-tone-amount: 0.3;
+  --map-font-serif: 'Share Tech Mono', monospace;
+}
+.ss-mapstyle-terminal {
+  --map-sea-shallow: #0d3a1c; --map-sea-deep: #0a2e16; --map-lake: #0d3a1c; --map-coast: #7ee89a; --map-river: #5fd07e;
+  --map-grid: #7ee89a2e; --map-label-ink: #b6f7c6; --map-label-halo: #0a2e16; --map-label-water: #7ee89a; --map-select: #ffd24a;
+  --map-flat-land: #1a5a2c; --map-flat-biome: 0; --map-flat-contour: #2a7040; --map-flat-sea-contour: #124424;
+  --map-faction-1: #7ee89a; --map-faction-2: #c8f56a; --map-faction-3: #4fd1c5; --map-faction-4: #e8e86a;
+  --map-faction-5: #3fb46a; --map-faction-6: #9af0d0; --map-faction-7: #6ac86a; --map-faction-8: #d0ffd8;
+  --map-tone-sat: 0.3; --map-tone-light: 0.6; --map-tone-ink: 0.8; --map-tone-tint: #1a5a2c; --map-tone-amount: 0.6;
+  --map-font-serif: 'Rajdhani', sans-serif; --map-label-upper: 1;
+}
+.ss-mapstyle-blueprint {
+  --map-sea-shallow: #16447a; --map-sea-deep: #123a6b; --map-lake: #16447a; --map-coast: #e8f1ff; --map-river: #bcd6ff;
+  --map-coast-dash: #9fc0ea; --map-grid: #e8f1ff30; --map-label-ink: #f2f7ff; --map-label-halo: #123a6b;
+  --map-label-water: #cfe2ff; --map-select: #ffcc33;
+  --map-flat-land: #1d4f8c; --map-flat-biome: 0; --map-flat-contour: #3a6aa6; --map-flat-sea-contour: #1a4277;
+  --map-faction-1: #ffffff; --map-faction-2: #ffd84a; --map-faction-3: #7fe0ff; --map-faction-4: #ff9a7a;
+  --map-faction-5: #b0ff9a; --map-faction-6: #e0b0ff; --map-faction-7: #ffc0e0; --map-faction-8: #c0d0e0;
+  --map-tone-sat: 0.2; --map-tone-light: 0.7; --map-tone-ink: 0.9; --map-tone-tint: #1d4f8c; --map-tone-amount: 0.6;
+  --map-font-serif: 'Share Tech Mono', monospace; --map-label-upper: 1;
+}
+
 .ss-mapgen-wrap { display: flex; flex-direction: column; gap: 12px; }
 .ss-mapbar { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--panel-border); }
 .ss-mapbar .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

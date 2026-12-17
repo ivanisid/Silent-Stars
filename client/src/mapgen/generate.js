@@ -561,7 +561,16 @@ function rampFor(pal, b) {
 }
 
 export function render(T, biomes, pal, defs) {
-  const ramps = defs.map((b) => rampFor(pal, b));
+  const flat = pal.flat || null;
+  // Простий стиль: суша однієї заливки (з домішкою кольору біому), без смуг і візерунків,
+  // рельєф і глибини — тонкими ізолініями.
+  const ramps = flat
+    ? defs.map((b) => {
+      const c = mix(flat.land, pal.biomes[b.id].mid, flat.biome);
+      return BANDS.map(() => c).concat([c]);
+    })
+    : defs.map((b) => rampFor(pal, b));
+  const lvl = flat ? new Uint8Array(W * H) : null; // смуга висоти/глибини для ізоліній
   const inks = defs.map((b) => pal.biomes[b.id].ink);
   const veg = defs.map((b) => VEG_PATTERNS.has(b.pattern));
   const crackNoise = simplex(rng((T.seed + 5) >>> 0));
@@ -598,7 +607,9 @@ export function render(T, biomes, pal, defs) {
         const near = fx < 0.5 ? (fy < 0.5 ? i00 : i01) : fy < 0.5 ? i10 : i11;
         if (ocean[near]) {
           cls[p] = 1;
-          col = (sea - ev) / deep < 0.16 ? pal.seaShallow : pal.seaDeep;
+          const dd = (sea - ev) / deep;
+          col = dd < 0.16 ? pal.seaShallow : pal.seaDeep;
+          if (lvl) lvl[p] = 100 + Math.min(20, Math.floor(dd / 0.14));
         } else {
           cls[p] = 2;
           col = pal.lake;
@@ -615,7 +626,8 @@ export function render(T, biomes, pal, defs) {
           const bi = biomes.biomeAt(x, y);
           col = ramps[bi][band];
           const b = defs[bi];
-          if (b.pattern && (!veg[bi] || band <= VEG_MAX_BAND)) {
+          if (lvl) lvl[p] = 1 + band;
+          else if (b.pattern && (!veg[bi] || band <= VEG_MAX_BAND)) {
             const cov = patternCov(b.pattern, x, y, crackNoise);
             if (cov > 0) col = mix(col, inks[bi], cov * 0.85);
           }
@@ -625,6 +637,26 @@ export function render(T, biomes, pal, defs) {
       px[o + 1] = col[1];
       px[o + 2] = col[2];
       px[o + 3] = 255;
+    }
+  }
+
+  if (lvl) {
+    for (let y = 0; y < H - 1; y++) {
+      for (let x = 0; x < W - 1; x++) {
+        const p = y * W + x;
+        const a = lvl[p];
+        if (!a) continue;
+        const r = lvl[p + 1];
+        const d = lvl[p + W];
+        const edge = (r && r !== a && (r < 100) === (a < 100)) || (d && d !== a && (d < 100) === (a < 100));
+        if (!edge) continue;
+        const c = a < 100 ? flat.contour : flat.seaContour;
+        if (!c) continue;
+        const o = p * 4;
+        px[o] = c[0];
+        px[o + 1] = c[1];
+        px[o + 2] = c[2];
+      }
     }
   }
 

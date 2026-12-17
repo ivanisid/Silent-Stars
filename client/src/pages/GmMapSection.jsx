@@ -4,7 +4,7 @@ import { Msg, Panel, useConfirm } from '../components/kit.jsx';
 import { BIOMES, DEFAULT_SHARES } from '../mapgen/biomes.js';
 import { GEN_VERSION, H, W } from '../mapgen/generate.js';
 import {
-  clearFaction, decodeTerr, drawBrush, drawFactionNames, drawFactions, drawGrid, drawLabels, drawRivers, encodeTerr,
+  clearFaction, decodeTerr, drawBrush, drawCoastDash, drawFactionNames, drawFactions, drawGrid, drawLabels, drawRivers, encodeTerr,
   factionCenters, hitLabel, paintStroke,
 } from '../mapgen/layers.js';
 import { BiomesPanel, FactionsPanel, LabelsPanel, MapsBar, WATER_KEYS, WaterPanel } from './gmmap/panels.jsx';
@@ -118,6 +118,13 @@ function readLook(look) {
     water: Object.fromEntries(WATER_KEYS.map((w) => [w.k, hex(w.v)])),
     mtn: [1, 2, 3, 4, 5].map((i) => hex(`--map-mtn-${i}`)),
     factions: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => hex(`--map-faction-${i}`) || '#000000'),
+    flat: raw('--map-flat-land')
+      ? { land: hex('--map-flat-land'), biome: num('--map-flat-biome', 0), contour: hex('--map-flat-contour'), seaContour: hex('--map-flat-sea-contour') }
+      : null,
+    coastDash: raw('--map-coast-dash') || null,
+    fonts: raw('--map-font-serif') ? { serif: raw('--map-font-serif'), caps: raw('--map-font-caps') || raw('--map-font-serif') } : null,
+    upper: num('--map-label-upper', 0) > 0,
+    factionInk: raw('--map-faction-ink') || null,
     grid: raw('--map-grid'),
     ink: raw('--map-label-ink'),
     halo: raw('--map-label-halo'),
@@ -291,6 +298,20 @@ export default function GmMapSection() {
     [biomes, styleOf],
   );
 
+  // Зміна стилю: фракції з типовими кольорами попереднього стилю беруть кольори нового.
+  const setLook = useCallback((id) => {
+    const from = readLook(state.look).factions;
+    const to = readLook(id).factions;
+    setState((s) => ({
+      ...s,
+      look: id,
+      factions: s.factions.map((f) => {
+        const k = from.indexOf(f.color);
+        return k >= 0 ? { ...f, color: to[k] } : f;
+      }),
+    }));
+  }, [state.look]);
+
   const setShare = useCallback(
     (id, v) => setState((s) => ({ ...s, shares: rebalance(s.shares, biomes.map((b) => b.id), id, v) })),
     [biomes],
@@ -310,10 +331,10 @@ export default function GmMapSection() {
     const halo = L.look.halo;
     if (L.state.show.factions && L.state.factions.length) {
       const centers = factionCenters(terrRef.current, L.state.factions, landRef.current, L.terrTick);
-      drawFactionNames(ctx, L.state.factions, centers, halo);
+      drawFactionNames(ctx, L.state.factions, centers, halo, L.look.fonts, L.look.factionInk);
     }
     if (L.state.show.labels) {
-      const c = { ink: L.look.ink, halo, water: L.look.labelWater, select: L.look.select };
+      const c = { ink: L.look.ink, halo, water: L.look.labelWater, select: L.look.select, fonts: L.look.fonts, upper: L.look.upper };
       const boxes = drawLabels(ctx, L.state.labels, c, exportMode || L.tab !== 'labels' ? null : L.selected);
       if (!exportMode) boxesRef.current = boxes;
     } else if (!exportMode) {
@@ -374,6 +395,7 @@ export default function GmMapSection() {
         const bctx = base.getContext('2d');
         bctx.putImageData(new ImageData(res.pixels, res.W, res.H), 0, 0);
         drawRivers(bctx, res.rivers, live.current.water.river);
+        drawCoastDash(bctx, { data: res.land, GW: res.GW, GH: res.GH }, live.current.look.coastDash);
         baseRef.current = base;
         landRef.current = { data: res.land, GW: res.GW, GH: res.GH };
         redraw();
@@ -403,6 +425,12 @@ export default function GmMapSection() {
         lake: hexRgb(water.lake),
         coast: hexRgb(water.coast),
         mtn: look.mtn.map(hexRgb),
+        flat: look.flat && {
+          land: hexRgb(look.flat.land),
+          biome: look.flat.biome,
+          contour: look.flat.contour && hexRgb(look.flat.contour),
+          seaContour: look.flat.seaContour && hexRgb(look.flat.seaContour),
+        },
         biomes: {},
       };
       const defs = biomes.map((b) => {
@@ -833,7 +861,7 @@ export default function GmMapSection() {
               shape={state.shape}
               setShape={(v) => setState((s) => ({ ...s, shape: v }))}
               look={state.look}
-              setLook={(v) => setState((s) => ({ ...s, look: v }))}
+              setLook={setLook}
               biomes={biomes}
               styleOf={styleOf}
               overridden={overridden}

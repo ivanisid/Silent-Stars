@@ -259,15 +259,17 @@ export function drawGrid(ctx, color, cols = 12, rows = 9) {
 const SERIF = "'Cormorant Garamond', Georgia, serif";
 const CAPS = "'Cinzel', Georgia, serif";
 
+// Шрифти можна замінити стилем мапи: c.fonts = { serif, caps }.
 const STYLE = {
-  capital: { font: `700 30px ${SERIF}`, marker: 'capital' },
-  city: { font: `700 25px ${SERIF}`, marker: 'city' },
-  town: { font: `700 20px ${SERIF}`, marker: 'town' },
-  point: { font: `italic 600 17px ${SERIF}`, marker: 'dot' },
-  peak: { font: `700 17px ${SERIF}`, marker: 'peak' },
-  water: { font: `italic 600 20px ${SERIF}`, center: true, water: true },
-  region: { font: `600 32px ${CAPS}`, center: true, spacing: 6 },
+  capital: { font: '700 30px SERIF', marker: 'capital' },
+  city: { font: '700 25px SERIF', marker: 'city' },
+  town: { font: '700 20px SERIF', marker: 'town' },
+  point: { font: 'italic 600 17px SERIF', marker: 'dot' },
+  peak: { font: '700 17px SERIF', marker: 'peak' },
+  water: { font: 'italic 600 20px SERIF', center: true, water: true },
+  region: { font: '600 32px CAPS', center: true, spacing: 6 },
 };
+const fontOf = (f, fonts) => f.replace('SERIF', fonts?.serif || SERIF).replace('CAPS', fonts?.caps || CAPS);
 
 function marker(ctx, kind, x, y, c) {
   ctx.lineWidth = 2;
@@ -326,14 +328,14 @@ export function drawLabels(ctx, labels, c, selectedId) {
   const boxes = [];
   for (const l of labels) {
     const st = STYLE[l.kind] || STYLE.point;
-    const name = l.name || '';
-    const sub = l.sub || '';
+    const name = c.upper ? (l.name || '').toUpperCase() : l.name || '';
+    const sub = c.upper ? (l.sub || '').toUpperCase() : l.sub || '';
     ctx.save();
     ctx.translate(l.x, l.y);
     if (st.center && l.angle) ctx.rotate((l.angle * Math.PI) / 180);
     const mr = st.marker ? marker(ctx, st.marker, 0, 0, c) : 0;
-    ctx.font = st.font;
-    if ('letterSpacing' in ctx) ctx.letterSpacing = st.spacing ? `${st.spacing}px` : '0px';
+    ctx.font = fontOf(st.font, c.fonts);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = st.spacing ? `${st.spacing}px` : c.upper ? '2px' : '0px';
     ctx.textBaseline = 'middle';
     const fill = st.water ? c.water : c.ink;
     const nameW = ctx.measureText(name).width;
@@ -360,7 +362,7 @@ export function drawLabels(ctx, labels, c, selectedId) {
     }
     if (sub) {
       const sf = Math.round(size * 0.62);
-      ctx.font = `italic 600 ${sf}px ${SERIF}`;
+      ctx.font = fontOf(`italic 600 ${sf}px SERIF`, c.fonts);
       if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
       const sw = ctx.measureText(sub).width;
       const sy = by1 + sf * 0.55;
@@ -489,7 +491,8 @@ export function factionCenters(terr, factions, land, version) {
 }
 
 // Назва фракції в найглибшій точці території; розмір — від «товщини» території.
-export function drawFactionNames(ctx, factions, centers, halo) {
+export function drawFactionNames(ctx, factions, centers, halo, fonts, ink) {
+  const caps = fonts?.caps || CAPS;
   const byId = new Map(factions.map((f) => [f.id, f]));
   ctx.save();
   ctx.textAlign = 'center';
@@ -500,20 +503,135 @@ export function drawFactionNames(ctx, factions, centers, halo) {
     const name = (f?.name || '').trim();
     if (!name) continue;
     let size = Math.max(16, Math.min(44, c.r * 0.5));
-    ctx.font = `700 ${size}px ${CAPS}`;
+    ctx.font = `700 ${size}px ${caps}`;
     if ('letterSpacing' in ctx) ctx.letterSpacing = `${Math.round(size * 0.18)}px`;
     const w = ctx.measureText(name).width;
     const room = Math.max(c.r * 3.2, 120);
     if (w > room) {
       size = Math.max(12, (size * room) / w);
-      ctx.font = `700 ${size}px ${CAPS}`;
+      ctx.font = `700 ${size}px ${caps}`;
       if ('letterSpacing' in ctx) ctx.letterSpacing = `${Math.round(size * 0.18)}px`;
     }
     ctx.strokeStyle = halo;
     ctx.lineWidth = Math.max(3, size * 0.16);
     ctx.strokeText(name, c.x, c.y);
-    ctx.fillStyle = f.color;
+    ctx.fillStyle = ink || f.color;
     ctx.fillText(name, c.x, c.y);
+  }
+  ctx.restore();
+}
+
+// Пунктир уздовж берега на відстані dist пікселів мапи (простий стиль): ізолінія поля
+// відстані від суші, зшита в ламані, щоб пунктир не рвався на кожному сегменті.
+export function drawCoastDash(ctx, land, color, dist = 22) {
+  if (!land || !color) return;
+  const { data, GW, GH } = land;
+  const n = GW * GH;
+  const INF = 1e9;
+  const f = new Float32Array(n);
+  for (let i = 0; i < n; i++) f[i] = data[i] ? 0 : INF;
+  const A = 1;
+  const B = Math.SQRT2;
+  for (let y = 0; y < GH; y++) {
+    for (let x = 0; x < GW; x++) {
+      const i = y * GW + x;
+      let v = f[i];
+      if (x > 0) v = Math.min(v, f[i - 1] + A);
+      if (y > 0) {
+        v = Math.min(v, f[i - GW] + A);
+        if (x > 0) v = Math.min(v, f[i - GW - 1] + B);
+        if (x < GW - 1) v = Math.min(v, f[i - GW + 1] + B);
+      }
+      f[i] = v;
+    }
+  }
+  for (let y = GH - 1; y >= 0; y--) {
+    for (let x = GW - 1; x >= 0; x--) {
+      const i = y * GW + x;
+      let v = f[i];
+      if (x < GW - 1) v = Math.min(v, f[i + 1] + A);
+      if (y < GH - 1) {
+        v = Math.min(v, f[i + GW] + A);
+        if (x < GW - 1) v = Math.min(v, f[i + GW + 1] + B);
+        if (x > 0) v = Math.min(v, f[i + GW - 1] + B);
+      }
+      f[i] = v;
+    }
+  }
+  const sx = W / GW;
+  const sy = H / GH;
+  const T = dist / sx;
+  const pts = [];
+  const segs = [];
+  const at = new Map();
+  const key = (x, y) => `${x.toFixed(3)},${y.toFixed(3)}`;
+  const addPt = (x, y) => {
+    const k = key(x, y);
+    let id = at.get(k);
+    if (id === undefined) {
+      id = pts.length;
+      pts.push([x, y, []]);
+      at.set(k, id);
+    }
+    return id;
+  };
+  const lerp = (a, b) => (T - a) / (b - a);
+  for (let j = 0; j < GH - 1; j++) {
+    for (let i = 0; i < GW - 1; i++) {
+      const va = f[j * GW + i];
+      const vb = f[j * GW + i + 1];
+      const vc = f[(j + 1) * GW + i + 1];
+      const vd = f[(j + 1) * GW + i];
+      const c = (va >= T ? 8 : 0) | (vb >= T ? 4 : 0) | (vc >= T ? 2 : 0) | (vd >= T ? 1 : 0);
+      if (c === 0 || c === 15) continue;
+      const top = () => addPt(i + lerp(va, vb), j);
+      const right = () => addPt(i + 1, j + lerp(vb, vc));
+      const bottom = () => addPt(i + lerp(vd, vc), j + 1);
+      const left = () => addPt(i, j + lerp(va, vd));
+      const pairs = {
+        1: [[left, bottom]], 2: [[bottom, right]], 3: [[left, right]], 4: [[top, right]],
+        5: [[left, top], [bottom, right]], 6: [[top, bottom]], 7: [[left, top]], 8: [[left, top]],
+        9: [[top, bottom]], 10: [[left, bottom], [top, right]], 11: [[top, right]], 12: [[left, right]],
+        13: [[bottom, right]], 14: [[left, bottom]],
+      }[c];
+      for (const [p, q] of pairs) {
+        const a = p();
+        const b = q();
+        if (a === b) continue;
+        const s = segs.length;
+        segs.push([a, b]);
+        pts[a][2].push(s);
+        pts[b][2].push(s);
+      }
+    }
+  }
+  const used = new Uint8Array(segs.length);
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([7, 6]);
+  ctx.lineJoin = 'round';
+  for (let s0 = 0; s0 < segs.length; s0++) {
+    if (used[s0]) continue;
+    used[s0] = 1;
+    const line = [segs[s0][0], segs[s0][1]];
+    // вперед від кінця, потім назад від початку
+    for (const dir of [1, -1]) {
+      for (;;) {
+        const end = dir === 1 ? line[line.length - 1] : line[0];
+        const next = pts[end][2].find((s) => !used[s]);
+        if (next === undefined) break;
+        used[next] = 1;
+        const o = segs[next][0] === end ? segs[next][1] : segs[next][0];
+        if (dir === 1) line.push(o);
+        else line.unshift(o);
+      }
+    }
+    if (line.length < 4) continue;
+    ctx.beginPath();
+    ctx.moveTo(pts[line[0]][0] * sx, pts[line[0]][1] * sy);
+    for (let k = 1; k < line.length; k++) ctx.lineTo(pts[line[k]][0] * sx, pts[line[k]][1] * sy);
+    ctx.stroke();
   }
   ctx.restore();
 }

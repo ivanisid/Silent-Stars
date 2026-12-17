@@ -146,7 +146,11 @@ export function BiomesPanel({ seedText, setSeedText, applySeed, newSeed, shape, 
       <div className="ss-mapgen-seed">
         <span className="lbl">СТИЛЬ</span>
         <select className="ss-select sm" value={look} onChange={(e) => setLook(e.target.value)} aria-label="СТИЛЬ">
-          {LOOKS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+          {LOOK_GROUPS.map((g) => (
+            <optgroup key={g} label={g}>
+              {LOOKS.filter((s) => s.group === g).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+            </optgroup>
+          ))}
         </select>
       </div>
       {groups.map((g) => {
@@ -193,12 +197,16 @@ export function BiomesPanel({ seedText, setSeedText, applySeed, newSeed, shape, 
 
 // Стилі мапи; кольори — класи .ss-mapstyle-<id> у theme.css.
 export const LOOKS = [
-  { id: 'standard', label: 'СТАНДАРТ' },
-  { id: 'parchment', label: 'ПЕРГАМЕНТ' },
-  { id: 'atlas', label: 'АТЛАС' },
-  { id: 'tactical', label: 'ТАКТИЧНИЙ' },
-  { id: 'rust', label: 'ІРЖА' },
+  { id: 'standard', label: 'СТАНДАРТ', group: 'ДЕТАЛЬНІ' },
+  { id: 'parchment', label: 'ПЕРГАМЕНТ', group: 'ДЕТАЛЬНІ' },
+  { id: 'atlas', label: 'АТЛАС', group: 'ДЕТАЛЬНІ' },
+  { id: 'tactical', label: 'ТАКТИЧНИЙ', group: 'ДЕТАЛЬНІ' },
+  { id: 'rust', label: 'ІРЖА', group: 'ДЕТАЛЬНІ' },
+  { id: 'night', label: 'НІЧНИЙ', group: 'ПРОСТІ' },
+  { id: 'terminal', label: 'ТЕРМІНАЛ', group: 'ПРОСТІ' },
+  { id: 'blueprint', label: 'КРЕСЛЕННЯ', group: 'ПРОСТІ' },
 ];
+const LOOK_GROUPS = [...new Set(LOOKS.map((l) => l.group))];
 
 export const WATER_KEYS = [
   { k: 'seaShallow', v: '--map-sea-shallow', label: 'МІЛИНА' },
