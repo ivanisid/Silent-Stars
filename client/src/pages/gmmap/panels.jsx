@@ -1,0 +1,298 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { BIOMES, PATTERNS, patternCov } from '../../mapgen/biomes.js';
+import { LABEL_KINDS } from '../../mapgen/layers.js';
+import { rng, simplex } from '../../mapgen/noise.js';
+
+// Бічні панелі генератора мап: БІОМИ, ВОДА, ФРАКЦІЇ, ПОЗНАЧКИ. Стан живе в GmMapSection;
+// тут лише поля, що його змінюють.
+
+const swatchNoise = simplex(rng(1));
+
+function hexRgb(hex) {
+  const h = String(hex || '').replace('#', '');
+  return [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16) || 0);
+}
+
+export function Swatch({ style, width = 40, height = 24 }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const c = ref.current;
+    const base = hexRgb(style.mid);
+    const ink = hexRgb(style.ink);
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(c.width, c.height);
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        const cov = style.pattern ? patternCov(style.pattern, x + 3, y + 3, swatchNoise) * 0.85 : 0;
+        const o = (y * c.width + x) * 4;
+        for (let k = 0; k < 3; k++) img.data[o + k] = base[k] + (ink[k] - base[k]) * cov;
+        img.data[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }, [style.mid, style.ink, style.pattern]);
+  return <canvas ref={ref} className="sw" width={width} height={height} aria-hidden="true" />;
+}
+
+export function ColorField({ label, value, onChange }) {
+  return (
+    <label className="ss-colorf">
+      <input type="color" value={value} onChange={(e) => onChange(e.target.value)} />
+      <span>{label}</span>
+    </label>
+  );
+}
+
+// ---------------- БІОМИ ----------------
+
+const COLOR_KEYS = [
+  { k: 'lo', label: 'УЗБЕРЕЖЖЯ' },
+  { k: 'mid', label: 'РІВНИНИ' },
+  { k: 'hi', label: 'ПАГОРБИ' },
+  { k: 'ink', label: 'ВІЗЕРУНОК' },
+];
+
+function BiomeEditor({ biome, style, overridden, onStyle, onRename, onBase, onReset, onDuplicate, onDelete }) {
+  const custom = biome.group === 'custom';
+  return (
+    <div className="ss-biome-ed">
+      {custom && (
+        <div className="row">
+          <span className="lbl">НАЗВА</span>
+          <input className="ss-input sm" value={biome.label} onChange={(e) => onRename(e.target.value.toUpperCase())} />
+        </div>
+      )}
+      {custom && (
+        <div className="row">
+          <span className="lbl">КЛІМАТ ЯК</span>
+          <select className="ss-select sm" value={biome.base} onChange={(e) => onBase(e.target.value)}>
+            {BIOMES.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+          </select>
+        </div>
+      )}
+      <div className="row">
+        <span className="lbl">ВІЗЕРУНОК</span>
+        <select className="ss-select sm" value={style.pattern ?? ''} onChange={(e) => onStyle({ pattern: e.target.value || null })}>
+          {PATTERNS.map((p) => <option key={p.id ?? ''} value={p.id ?? ''}>{p.label}</option>)}
+        </select>
+      </div>
+      <div className="colors">
+        {COLOR_KEYS.map((c) => (
+          <ColorField key={c.k} label={c.label} value={style[c.k]} onChange={(v) => onStyle({ [c.k]: v })} />
+        ))}
+        <label className="ss-colorf">
+          <input type="checkbox" checked={!!style.peaks} onChange={(e) => onStyle({ peaks: e.target.checked })} />
+          <span>ВЛАСНІ ВЕРШИНИ</span>
+        </label>
+        {style.peaks && <ColorField label="ВЕРШИНИ" value={style.peak || style.hi} onChange={(v) => onStyle({ peak: v })} />}
+      </div>
+      <div className="acts">
+        <button type="button" className="btn-ghost" onClick={onDuplicate}>ДУБЛЮВАТИ</button>
+        {!custom && overridden && <button type="button" className="btn-ghost" onClick={onReset}>СКИНУТИ</button>}
+        {custom && <button type="button" className="btn-danger" onClick={onDelete}>ВИДАЛИТИ</button>}
+      </div>
+    </div>
+  );
+}
+
+function BiomeRow({ biome, style, value, open, onToggle, onShare, editor }) {
+  return (
+    <>
+      <div className={`ss-biome${value > 0 ? ' on' : ''}${open ? ' open' : ''}`}>
+        <button type="button" className="pick" onClick={onToggle} aria-expanded={open}>
+          <Swatch style={style} />
+          <span className="nm">{biome.label}</span>
+        </button>
+        <input type="range" min={0} max={100} step={1} value={value} onChange={(e) => onShare(biome.id, e.target.value)} aria-label={biome.label} />
+        <input className="ss-input sm num" type="number" min={0} max={100} value={value} onChange={(e) => onShare(biome.id, e.target.value)} aria-label={biome.label} />
+      </div>
+      {open && editor}
+    </>
+  );
+}
+
+export function BiomesPanel({ seedText, setSeedText, applySeed, newSeed, biomes, styleOf, overridden, shares, setShare, api }) {
+  const [open, setOpen] = useState(null);
+  const groups = [
+    { key: 'real', title: 'ПРИРОДНІ' },
+    { key: 'lore', title: 'ЛОР' },
+    { key: 'custom', title: 'ВЛАСНІ' },
+  ];
+  const create = () => setOpen(api.duplicate('grass'));
+  return (
+    <>
+      <div className="ss-mapgen-seed">
+        <span className="lbl">SEED</span>
+        <input
+          className="ss-input sm num"
+          type="text"
+          inputMode="numeric"
+          value={seedText}
+          onChange={(e) => setSeedText(e.target.value.replace(/\D/g, ''))}
+          onBlur={applySeed}
+          onKeyDown={(e) => { if (e.key === 'Enter') applySeed(); }}
+          aria-label="SEED"
+        />
+        <button type="button" className="btn-ghost" onClick={newSeed}>НОВИЙ</button>
+      </div>
+      {groups.map((g) => {
+        const list = biomes.filter((b) => b.group === g.key);
+        if (!list.length) return null;
+        return (
+          <div key={g.key} className="ss-biome-group">
+            <div className="gh">{g.title}</div>
+            {list.map((b) => (
+              <BiomeRow
+                key={b.id}
+                biome={b}
+                style={styleOf(b.id)}
+                value={shares[b.id] || 0}
+                open={open === b.id}
+                onToggle={() => setOpen(open === b.id ? null : b.id)}
+                onShare={setShare}
+                editor={
+                  <BiomeEditor
+                    biome={b}
+                    style={styleOf(b.id)}
+                    overridden={overridden(b.id)}
+                    onStyle={(patch) => api.setStyle(b.id, patch)}
+                    onRename={(label) => api.rename(b.id, label)}
+                    onBase={(base) => api.setBase(b.id, base)}
+                    onReset={() => api.reset(b.id)}
+                    onDuplicate={() => setOpen(api.duplicate(b.id))}
+                    onDelete={() => { api.remove(b.id); setOpen(null); }}
+                  />
+                }
+              />
+            ))}
+          </div>
+        );
+      })}
+      <div className="ss-mapgen-foot">
+        <button type="button" className="btn-ghost" onClick={create}>+ ВЛАСНИЙ БІОМ</button>
+      </div>
+    </>
+  );
+}
+
+// ---------------- ВОДА ----------------
+
+export const WATER_KEYS = [
+  { k: 'seaShallow', v: '--map-sea-shallow', label: 'МІЛИНА' },
+  { k: 'seaDeep', v: '--map-sea-deep', label: 'ГЛИБИНА' },
+  { k: 'lake', v: '--map-lake', label: 'ОЗЕРА' },
+  { k: 'coast', v: '--map-coast', label: 'БЕРЕГ' },
+  { k: 'river', v: '--map-river', label: 'РІЧКИ' },
+];
+
+export function WaterPanel({ water, setWater, reset, changed }) {
+  return (
+    <div className="ss-mapgen-pad">
+      <div className="colors">
+        {WATER_KEYS.map((w) => (
+          <ColorField key={w.k} label={w.label} value={water[w.k]} onChange={(v) => setWater(w.k, v)} />
+        ))}
+      </div>
+      {changed && (
+        <div className="acts">
+          <button type="button" className="btn-ghost" onClick={reset}>СКИНУТИ</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------- ФРАКЦІЇ ----------------
+
+export function FactionsPanel({ factions, active, setActive, tool, setTool, brush, setBrush, api }) {
+  return (
+    <>
+      <div className="ss-mapgen-pad tools">
+        <div className="ss-seg sm">
+          <button type="button" className={tool === 'brush' ? 'on' : ''} onClick={() => setTool('brush')}>ПЕНЗЕЛЬ</button>
+          <button type="button" className={tool === 'erase' ? 'on' : ''} onClick={() => setTool('erase')}>ГУМКА</button>
+        </div>
+        <div className="row">
+          <span className="lbl">РОЗМІР</span>
+          <input type="range" min={8} max={160} step={1} value={brush} onChange={(e) => setBrush(Number(e.target.value))} aria-label="РОЗМІР" />
+          <span className="num v">{brush}</span>
+        </div>
+      </div>
+      <div className="ss-faction-list">
+        {factions.map((f) => (
+          <div key={f.id} className={`ss-faction${active === f.id && tool === 'brush' ? ' on' : ''}`}>
+            <input type="color" value={f.color} onChange={(e) => api.update(f.id, { color: e.target.value })} aria-label={f.name} />
+            <input className="ss-input sm" value={f.name} onFocus={() => { setActive(f.id); setTool('brush'); }} onChange={(e) => api.update(f.id, { name: e.target.value })} />
+            <div className="acts">
+              <button type="button" className={active === f.id && tool === 'brush' ? 'btn' : 'btn-ghost'} onClick={() => { setActive(f.id); setTool('brush'); }}>МАЛЮВАТИ</button>
+              <button type="button" className="btn-danger" onClick={() => api.remove(f)}>ВИДАЛИТИ</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="ss-mapgen-foot">
+        <button type="button" className="btn-ghost" onClick={api.add}>+ ФРАКЦІЯ</button>
+      </div>
+    </>
+  );
+}
+
+// ---------------- ПОЗНАЧКИ ----------------
+
+export function LabelsPanel({ labels, kind, setKind, selected, setSelected, api }) {
+  const sel = labels.find((l) => l.id === selected);
+  const nameRef = useRef(null);
+  // Нова позначка — одразу фокус у НАЗВА, щоб можна було друкувати після кліку по мапі.
+  useLayoutEffect(() => {
+    if (sel && !sel.name) nameRef.current?.focus();
+  }, [sel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const kindLabel = (id) => LABEL_KINDS.find((k) => k.id === id)?.label || id;
+  return (
+    <>
+      <div className="ss-mapgen-pad">
+        <div className="row">
+          <span className="lbl">НОВА</span>
+          <select className="ss-select sm" value={kind} onChange={(e) => setKind(e.target.value)}>
+            {LABEL_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+          </select>
+        </div>
+      </div>
+      {sel && (
+        <div className="ss-biome-ed">
+          <div className="row">
+            <span className="lbl">НАЗВА</span>
+            <input ref={nameRef} className="ss-input sm" value={sel.name} onChange={(e) => api.update(sel.id, { name: e.target.value })} />
+          </div>
+          <div className="row">
+            <span className="lbl">ПІДПИС</span>
+            <input className="ss-input sm" value={sel.sub || ''} onChange={(e) => api.update(sel.id, { sub: e.target.value })} />
+          </div>
+          <div className="row">
+            <span className="lbl">ТИП</span>
+            <select className="ss-select sm" value={sel.kind} onChange={(e) => api.update(sel.id, { kind: e.target.value })}>
+              {LABEL_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+            </select>
+          </div>
+          {(sel.kind === 'region' || sel.kind === 'water') && (
+            <div className="row">
+              <span className="lbl">КУТ</span>
+              <input type="range" min={-90} max={90} step={1} value={sel.angle || 0} onChange={(e) => api.update(sel.id, { angle: Number(e.target.value) })} aria-label="КУТ" />
+              <span className="num v">{sel.angle || 0}</span>
+            </div>
+          )}
+          <div className="acts">
+            <button type="button" className="btn-danger" onClick={() => api.remove(sel.id)}>ВИДАЛИТИ</button>
+          </div>
+        </div>
+      )}
+      <div className="ss-label-list">
+        {labels.map((l) => (
+          <button key={l.id} type="button" className={`it${l.id === selected ? ' on' : ''}`} onClick={() => setSelected(l.id)}>
+            <span className="k">{kindLabel(l.kind)}</span>
+            <span className="n">{l.name || '—'}</span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}

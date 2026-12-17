@@ -1,0 +1,419 @@
+// Шари поверх згенерованого рельєфу: річки, території фракцій, сітка, позначки.
+// Усе малюється в координатах мапи W×H; кольори приходять готовими рядками з --map-*.
+//
+// Території — растр TW×TH (клітинка TR px), у клітинці id фракції (0 — нічия). На екрані
+// заливка береться з растра, а межа — ізолінія 0.5 розмитого поля (marching squares),
+// тож пензель дає плавні кордони. Шар обрізається маскою суші.
+
+import { H, W } from './generate.js';
+
+export const TR = 4;
+export const TW = W / TR;
+export const TH = H / TR;
+
+export const LABEL_KINDS = [
+  { id: 'capital', label: 'СТОЛИЦЯ' },
+  { id: 'city', label: 'МІСТО' },
+  { id: 'town', label: 'СЕЛИЩЕ' },
+  { id: 'point', label: 'ТОЧКА' },
+  { id: 'peak', label: 'ВЕРШИНА' },
+  { id: 'water', label: 'ВОДОЙМА' },
+  { id: 'region', label: 'РЕГІОН' },
+];
+
+// ---------------- території ----------------
+
+export function paint(terr, x, y, r, value) {
+  const i0 = Math.max(0, Math.floor((x - r) / TR));
+  const i1 = Math.min(TW - 1, Math.floor((x + r) / TR));
+  const j0 = Math.max(0, Math.floor((y - r) / TR));
+  const j1 = Math.min(TH - 1, Math.floor((y + r) / TR));
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const dx = (i + 0.5) * TR - x;
+      const dy = (j + 0.5) * TR - y;
+      if (dx * dx + dy * dy <= r * r) terr[j * TW + i] = value;
+    }
+  }
+}
+
+// Відрізок між двома точками руху пензля — щоб швидкий рух не лишав проміжків.
+export function paintStroke(terr, x0, y0, x1, y1, r, value) {
+  const d = Math.hypot(x1 - x0, y1 - y0);
+  const n = Math.max(1, Math.ceil(d / (r * 0.4)));
+  for (let k = 0; k <= n; k++) paint(terr, x0 + ((x1 - x0) * k) / n, y0 + ((y1 - y0) * k) / n, r, value);
+}
+
+export function clearFaction(terr, id) {
+  for (let i = 0; i < terr.length; i++) if (terr[i] === id) terr[i] = 0;
+}
+
+// RLE для збереження: [значення, довжина, …].
+export function encodeTerr(terr) {
+  const out = [];
+  let v = terr[0];
+  let n = 0;
+  for (let i = 0; i < terr.length; i++) {
+    if (terr[i] === v) n++;
+    else {
+      out.push(v, n);
+      v = terr[i];
+      n = 1;
+    }
+  }
+  out.push(v, n);
+  return out;
+}
+
+export function decodeTerr(rle) {
+  const terr = new Uint8Array(TW * TH);
+  if (!Array.isArray(rle)) return terr;
+  let p = 0;
+  for (let k = 0; k + 1 < rle.length && p < terr.length; k += 2) {
+    const end = Math.min(terr.length, p + rle[k + 1]);
+    terr.fill(rle[k], p, end);
+    p = end;
+  }
+  return terr;
+}
+
+function blurred(terr, id) {
+  const a = new Float32Array(TW * TH);
+  const b = new Float32Array(TW * TH);
+  for (let j = 0; j < TH; j++) {
+    for (let i = 0; i < TW; i++) {
+      let s = 0;
+      for (let d = -1; d <= 1; d++) {
+        const ii = i + d;
+        if (ii >= 0 && ii < TW && terr[j * TW + ii] === id) s++;
+      }
+      a[j * TW + i] = s;
+    }
+  }
+  for (let j = 0; j < TH; j++) {
+    for (let i = 0; i < TW; i++) {
+      let s = 0;
+      for (let d = -1; d <= 1; d++) {
+        const jj = j + d;
+        if (jj >= 0 && jj < TH) s += a[jj * TW + i];
+      }
+      b[j * TW + i] = s / 9;
+    }
+  }
+  return b;
+}
+
+// Сегменти ізолінії 0.5 → у шлях (кожен окремим moveTo/lineTo).
+function contour(ctx, F) {
+  const T = 0.5;
+  const px = (i) => (i + 0.5) * TR;
+  for (let j = 0; j < TH - 1; j++) {
+    for (let i = 0; i < TW - 1; i++) {
+      const va = F[j * TW + i];
+      const vb = F[j * TW + i + 1];
+      const vc = F[(j + 1) * TW + i + 1];
+      const vd = F[(j + 1) * TW + i];
+      const c = (va >= T ? 8 : 0) | (vb >= T ? 4 : 0) | (vc >= T ? 2 : 0) | (vd >= T ? 1 : 0);
+      if (c === 0 || c === 15) continue;
+      const x0 = px(i);
+      const x1 = px(i + 1);
+      const y0 = px(j);
+      const y1 = px(j + 1);
+      const e = [
+        () => [x0 + ((T - va) / (vb - va)) * TR, y0],
+        () => [x1, y0 + ((T - vb) / (vc - vb)) * TR],
+        () => [x0 + ((T - vd) / (vc - vd)) * TR, y1],
+        () => [x0, y0 + ((T - va) / (vd - va)) * TR],
+      ];
+      const seg = (p, q) => {
+        const a = e[p]();
+        const b = e[q]();
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(b[0], b[1]);
+      };
+      switch (c) {
+        case 1: case 14: seg(3, 2); break;
+        case 2: case 13: seg(1, 2); break;
+        case 3: case 12: seg(3, 1); break;
+        case 4: case 11: seg(0, 1); break;
+        case 5: seg(3, 0); seg(1, 2); break;
+        case 6: case 9: seg(0, 2); break;
+        case 7: case 8: seg(3, 0); break;
+        case 10: seg(0, 1); seg(2, 3); break;
+        default: break;
+      }
+    }
+  }
+}
+
+let overlay = null;
+let small = null;
+let landCanvas = null;
+let landSrc = null;
+
+function hexRgb(hex) {
+  const h = String(hex || '').replace('#', '');
+  if (h.length !== 6) return [0, 0, 0];
+  return [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16));
+}
+
+function landCanvasFor(land) {
+  if (landSrc === land.data && landCanvas) return landCanvas;
+  landCanvas = document.createElement('canvas');
+  landCanvas.width = land.GW;
+  landCanvas.height = land.GH;
+  const img = landCanvas.getContext('2d').createImageData(land.GW, land.GH);
+  for (let i = 0; i < land.data.length; i++) img.data[i * 4 + 3] = land.data[i] ? 255 : 0;
+  landCanvas.getContext('2d').putImageData(img, 0, 0);
+  landSrc = land.data;
+  return landCanvas;
+}
+
+export function drawFactions(ctx, terr, factions, land) {
+  if (!factions.length || !land) return;
+  const byId = new Map(factions.map((f) => [f.id, f]));
+  const present = new Set();
+  for (let i = 0; i < terr.length; i++) if (terr[i] && byId.has(terr[i])) present.add(terr[i]);
+  if (!present.size) return;
+
+  if (!overlay) {
+    overlay = document.createElement('canvas');
+    overlay.width = W;
+    overlay.height = H;
+    small = document.createElement('canvas');
+    small.width = TW;
+    small.height = TH;
+  }
+  const o = overlay.getContext('2d');
+  o.globalCompositeOperation = 'source-over';
+  o.clearRect(0, 0, W, H);
+
+  const sctx = small.getContext('2d');
+  const img = sctx.createImageData(TW, TH);
+  const rgb = new Map([...present].map((id) => [id, hexRgb(byId.get(id).color)]));
+  for (let i = 0; i < terr.length; i++) {
+    const c = rgb.get(terr[i]);
+    if (!c) continue;
+    img.data[i * 4] = c[0];
+    img.data[i * 4 + 1] = c[1];
+    img.data[i * 4 + 2] = c[2];
+    img.data[i * 4 + 3] = 90;
+  }
+  sctx.putImageData(img, 0, 0);
+  o.imageSmoothingEnabled = true;
+  o.drawImage(small, 0, 0, W, H);
+
+  o.lineCap = 'round';
+  o.lineJoin = 'round';
+  o.lineWidth = 3;
+  for (const id of present) {
+    o.strokeStyle = byId.get(id).color;
+    o.beginPath();
+    contour(o, blurred(terr, id));
+    o.stroke();
+  }
+
+  o.globalCompositeOperation = 'destination-in';
+  o.drawImage(landCanvasFor(land), 0, 0, W, H);
+  o.globalCompositeOperation = 'source-over';
+  ctx.drawImage(overlay, 0, 0);
+}
+
+// ---------------- річки й сітка ----------------
+
+export function drawRivers(ctx, rivers, color) {
+  ctx.strokeStyle = color;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const r of rivers) {
+    for (let i = 0; i < r.x.length - 1; i++) {
+      ctx.lineWidth = (r.w[i] + r.w[i + 1]) / 2;
+      ctx.beginPath();
+      ctx.moveTo(r.x[i], r.y[i]);
+      ctx.lineTo(r.x[i + 1], r.y[i + 1]);
+      ctx.stroke();
+    }
+  }
+}
+
+export function drawGrid(ctx, color, cols = 12, rows = 9) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'butt';
+  ctx.beginPath();
+  for (let i = 1; i < cols; i++) {
+    const x = Math.round((i * W) / cols);
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+  }
+  for (let j = 1; j < rows; j++) {
+    const y = Math.round((j * H) / rows);
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+  }
+  ctx.stroke();
+}
+
+// ---------------- позначки ----------------
+
+const SERIF = "'Cormorant Garamond', Georgia, serif";
+const CAPS = "'Cinzel', Georgia, serif";
+
+const STYLE = {
+  capital: { font: `700 30px ${SERIF}`, marker: 'capital' },
+  city: { font: `700 25px ${SERIF}`, marker: 'city' },
+  town: { font: `700 20px ${SERIF}`, marker: 'town' },
+  point: { font: `italic 600 17px ${SERIF}`, marker: 'dot' },
+  peak: { font: `700 17px ${SERIF}`, marker: 'peak' },
+  water: { font: `italic 600 20px ${SERIF}`, center: true, water: true },
+  region: { font: `600 32px ${CAPS}`, center: true, spacing: 6 },
+};
+
+function marker(ctx, kind, x, y, c) {
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = c.ink;
+  ctx.fillStyle = c.halo;
+  if (kind === 'capital' || kind === 'city' || kind === 'town') {
+    const r = kind === 'capital' ? 8 : kind === 'city' ? 7 : 6;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    if (kind !== 'town') {
+      ctx.fillStyle = c.ink;
+      ctx.beginPath();
+      ctx.arc(x, y, kind === 'capital' ? 4 : 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (kind === 'capital') {
+      ctx.beginPath();
+      ctx.arc(x, y, r + 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    return kind === 'capital' ? 12 : r;
+  }
+  if (kind === 'dot') {
+    ctx.fillStyle = c.ink;
+    ctx.beginPath();
+    ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    return 4;
+  }
+  if (kind === 'peak') {
+    ctx.fillStyle = c.ink;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 8);
+    ctx.lineTo(x + 8, y + 6);
+    ctx.lineTo(x - 8, y + 6);
+    ctx.closePath();
+    ctx.fill();
+    return 8;
+  }
+  return 0;
+}
+
+function textOut(ctx, text, x, y, fill, halo, haloW) {
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = halo;
+  ctx.lineWidth = haloW;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fill;
+  ctx.fillText(text, x, y);
+}
+
+// Малює позначки, повертає рамки для влучання мишею: { id, x0, y0, x1, y1 }.
+export function drawLabels(ctx, labels, c, selectedId) {
+  const boxes = [];
+  for (const l of labels) {
+    const st = STYLE[l.kind] || STYLE.point;
+    const name = l.name || '';
+    const sub = l.sub || '';
+    ctx.save();
+    ctx.translate(l.x, l.y);
+    if (st.center && l.angle) ctx.rotate((l.angle * Math.PI) / 180);
+    const mr = st.marker ? marker(ctx, st.marker, 0, 0, c) : 0;
+    ctx.font = st.font;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = st.spacing ? `${st.spacing}px` : '0px';
+    ctx.textBaseline = 'middle';
+    const fill = st.water ? c.water : c.ink;
+    const nameW = ctx.measureText(name).width;
+    const size = parseFloat(st.font.match(/(\d+)px/)[1]);
+    let bx0;
+    let bx1;
+    let by0;
+    let by1;
+    if (st.center) {
+      ctx.textAlign = 'center';
+      textOut(ctx, name, 0, 0, fill, c.halo, st.water ? 3 : 4);
+      bx0 = -nameW / 2;
+      bx1 = nameW / 2;
+      by0 = -size * 0.6;
+      by1 = size * 0.6;
+    } else {
+      ctx.textAlign = 'left';
+      const tx = mr + 6;
+      if (name) textOut(ctx, name, tx, 0, fill, c.halo, 4);
+      bx0 = -mr;
+      bx1 = name ? tx + nameW : mr;
+      by0 = -Math.max(mr, size * 0.6);
+      by1 = Math.max(mr, size * 0.6);
+    }
+    if (sub) {
+      const sf = Math.round(size * 0.62);
+      ctx.font = `italic 600 ${sf}px ${SERIF}`;
+      if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+      const sw = ctx.measureText(sub).width;
+      const sy = by1 + sf * 0.55;
+      const sx = st.center ? 0 : mr + 6;
+      textOut(ctx, sub, sx, sy, fill, c.halo, 3);
+      if (st.center) {
+        bx0 = Math.min(bx0, -sw / 2);
+        bx1 = Math.max(bx1, sw / 2);
+      } else {
+        bx1 = Math.max(bx1, sx + sw);
+      }
+      by1 = sy + sf * 0.55;
+    }
+    if (selectedId === l.id) {
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = c.select;
+      ctx.strokeRect(bx0 - 6, by0 - 6, bx1 - bx0 + 12, by1 - by0 + 12);
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+    // Рамка в координатах мапи (для поверненого підпису — описаний прямокутник).
+    const a = st.center && l.angle ? (l.angle * Math.PI) / 180 : 0;
+    const pts = [[bx0, by0], [bx1, by0], [bx1, by1], [bx0, by1]].map(([px, py]) => [
+      l.x + px * Math.cos(a) - py * Math.sin(a),
+      l.y + px * Math.sin(a) + py * Math.cos(a),
+    ]);
+    boxes.push({
+      id: l.id,
+      x0: Math.min(...pts.map((p) => p[0])) - 4,
+      x1: Math.max(...pts.map((p) => p[0])) + 4,
+      y0: Math.min(...pts.map((p) => p[1])) - 4,
+      y1: Math.max(...pts.map((p) => p[1])) + 4,
+    });
+  }
+  return boxes;
+}
+
+export function hitLabel(boxes, x, y) {
+  for (let k = boxes.length - 1; k >= 0; k--) {
+    const b = boxes[k];
+    if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return b.id;
+  }
+  return null;
+}
+
+export function drawBrush(ctx, x, y, r, color) {
+  ctx.save();
+  ctx.setLineDash([5, 4]);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}

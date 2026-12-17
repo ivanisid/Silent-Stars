@@ -8,7 +8,7 @@
 //    (ціна на біом підбирається ітеративно), межі клітинок викривлені шумом.
 // 4. Растр W×H: смуги висот, колір біому, візерунок, вода, лінія берега.
 
-import { BIOMES, patternCov } from './biomes.js';
+import { VEG_PATTERNS, patternCov } from './biomes.js';
 import { fbm, rng, simplex } from './noise.js';
 
 export const W = 1600;
@@ -274,7 +274,7 @@ export function terrain(seed) {
 
 // ---------------- біоми ----------------
 
-function assignBiomes(seed, T, shares) {
+function assignBiomes(seed, T, shares, defs) {
   const r = rng((seed ^ 0x9e3779b9) >>> 0);
   const nBlob = simplex(r);
   const nT = simplex(r);
@@ -334,12 +334,12 @@ function assignBiomes(seed, T, shares) {
 
   const active = [];
   let sum = 0;
-  BIOMES.forEach((b, bi) => {
+  defs.forEach((b, bi) => {
     const v = Math.max(0, Number(shares[b.id]) || 0);
     if (v > 0) { active.push({ bi, b, share: v }); sum += v; }
   });
   if (!active.length) {
-    active.push({ bi: 0, b: BIOMES[0], share: 1 });
+    active.push({ bi: 0, b: defs[0], share: 1 });
     sum = 1;
   }
   const K = active.length;
@@ -415,14 +415,14 @@ function assignBiomes(seed, T, shares) {
 
 // ---------------- річки ----------------
 
-function rivers(T, biomeAt, wiggle) {
+function rivers(T, biomeAt, wiggle, defs) {
   const acc = new Float32Array(N);
   let landCount = 0;
   for (let k = 0; k < T.order.length; k++) {
     const i = T.order[k];
     const x = i % GW;
     const y = (i / GW) | 0;
-    acc[i] = BIOMES[biomeAt(x * S + 1, y * S + 1)].rain;
+    acc[i] = defs[biomeAt(x * S + 1, y * S + 1)].rain ?? 1;
     if (!T.lake[i]) landCount++;
   }
   for (let k = T.order.length - 1; k >= 0; k--) {
@@ -487,13 +487,14 @@ function rampFor(pal, b) {
   const c = pal.biomes[b.id];
   const out = [];
   for (let k = 0; k <= 5; k++) out.push(k === 0 ? c.lo : mix(c.mid, c.hi, (k - 1) / 4));
-  for (let k = 0; k < 5; k++) out.push(b.ownPeaks && c.peak ? mix(c.hi, c.peak, (k + 1) / 5) : pal.mtn[k]);
+  for (let k = 0; k < 5; k++) out.push(b.peaks && c.peak ? mix(c.hi, c.peak, (k + 1) / 5) : pal.mtn[k]);
   return out;
 }
 
-export function render(T, biomes, pal) {
-  const ramps = BIOMES.map((b) => rampFor(pal, b));
-  const inks = BIOMES.map((b) => pal.biomes[b.id].ink);
+export function render(T, biomes, pal, defs) {
+  const ramps = defs.map((b) => rampFor(pal, b));
+  const inks = defs.map((b) => pal.biomes[b.id].ink);
+  const veg = defs.map((b) => VEG_PATTERNS.has(b.pattern));
   const crackNoise = simplex(rng((T.seed + 5) >>> 0));
   const px = new Uint8ClampedArray(W * H * 4);
   const cls = new Uint8Array(W * H); // 0 суша, 1 океан, 2 озеро
@@ -544,8 +545,8 @@ export function render(T, biomes, pal) {
           while (band < BANDS.length && h > BANDS[band]) band++;
           const bi = biomes.biomeAt(x, y);
           col = ramps[bi][band];
-          const b = BIOMES[bi];
-          if (b.pattern && (!b.veg || band <= VEG_MAX_BAND)) {
+          const b = defs[bi];
+          if (b.pattern && (!veg[bi] || band <= VEG_MAX_BAND)) {
             const cov = patternCov(b.pattern, x, y, crackNoise);
             if (cov > 0) col = mix(col, inks[bi], cov * 0.85);
           }
@@ -574,9 +575,17 @@ export function render(T, biomes, pal) {
   return px;
 }
 
-export function generate(T, shares, pal) {
-  const biomes = assignBiomes(T.seed, T, shares);
-  const riv = rivers(T, biomes.biomeAt, simplex(rng((T.seed + 9) >>> 0)));
-  const pixels = render(T, biomes, pal);
-  return { pixels, rivers: riv, actual: biomes.actual };
+// Маска суші на грубій сітці (1 — суша): обрізає шар фракцій по берегу.
+function landMask(T) {
+  const m = new Uint8Array(N);
+  for (let i = 0; i < N; i++) m[i] = T.ocean[i] || T.lake[i] || T.e[i] <= T.sea ? 0 : 1;
+  return m;
+}
+
+// defs — біоми в порядку списку: { id, t, m, hw, rain, pattern, peaks }; pal.biomes — кольори за id.
+export function generate(T, shares, pal, defs) {
+  const biomes = assignBiomes(T.seed, T, shares, defs);
+  const riv = rivers(T, biomes.biomeAt, simplex(rng((T.seed + 9) >>> 0)), defs);
+  const pixels = render(T, biomes, pal, defs);
+  return { pixels, rivers: riv, actual: biomes.actual, land: landMask(T), GW, GH };
 }

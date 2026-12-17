@@ -1,23 +1,25 @@
-// Біоми генератора мап. Колір кожного біому — три змінні з theme.css (низ, середина, верх
-// рамки висот) і колір візерунка: --map-b-<id>-lo/-mid/-hi/-ink, для own-peaks ще -peak.
+// Біоми генератора мап. Типовий колір кожного біому — змінні з theme.css (низ, середина, верх
+// рамки висот) і колір візерунка: --map-b-<id>-lo/-mid/-hi/-ink, для peaks ще -peak
+// (власні вершини замість спільної гірської рамки). ГМ може перевизначити кольори й візерунок
+// і створити власні біоми — це дані мапи, а не тема.
 // climate: t — температура, m — вологість (0..1); null — біом без кліматичних переваг,
 // розкладається плямами за шумом. hw — тяжіння до висоти (+ гори, − низини).
 // rain — скільки води біом дає річкам.
 
 export const BIOMES = [
   { id: 'grass', label: 'РІВНИНИ', group: 'real', t: 0.55, m: 0.45, rain: 1, pattern: null },
-  { id: 'forest', label: 'ПОМІРНИЙ ЛІС', group: 'real', t: 0.5, m: 0.65, rain: 1.1, pattern: 'stipple', veg: true },
-  { id: 'steppe', label: 'СТЕП', group: 'real', t: 0.6, m: 0.25, rain: 0.6, pattern: 'tufts', veg: true },
-  { id: 'taiga', label: 'ТАЙГА', group: 'real', t: 0.25, m: 0.6, rain: 1, pattern: 'conifer', veg: true },
+  { id: 'forest', label: 'ПОМІРНИЙ ЛІС', group: 'real', t: 0.5, m: 0.65, rain: 1.1, pattern: 'stipple' },
+  { id: 'steppe', label: 'СТЕП', group: 'real', t: 0.6, m: 0.25, rain: 0.6, pattern: 'tufts' },
+  { id: 'taiga', label: 'ТАЙГА', group: 'real', t: 0.25, m: 0.6, rain: 1, pattern: 'conifer' },
   { id: 'tundra', label: 'ТУНДРА', group: 'real', t: 0.12, m: 0.4, rain: 0.6, pattern: 'dashes' },
-  { id: 'ice', label: 'ЛЬОДОВИК', group: 'real', t: 0.0, m: 0.5, hw: 0.8, rain: 0.3, pattern: 'icecracks', ownPeaks: true },
+  { id: 'ice', label: 'ЛЬОДОВИК', group: 'real', t: 0.0, m: 0.5, hw: 0.8, rain: 0.3, pattern: 'icecracks', peaks: true },
   { id: 'desert', label: 'ПІЩАНА ПУСТЕЛЯ', group: 'real', t: 0.92, m: 0.05, rain: 0.12, pattern: 'dunes' },
   { id: 'badlands', label: "КАМ'ЯНИСТІ ПУСТКИ", group: 'real', t: 0.78, m: 0.18, hw: 0.4, rain: 0.25, pattern: 'hatch' },
   { id: 'salt', label: 'СОЛОНЧАКИ', group: 'real', t: 0.82, m: 0.1, hw: -1, rain: 0.15, pattern: 'polygons' },
-  { id: 'savanna', label: 'САВАНА', group: 'real', t: 0.8, m: 0.35, rain: 0.7, pattern: 'sparse', veg: true },
-  { id: 'jungle', label: 'ДЖУНГЛІ', group: 'real', t: 0.9, m: 0.85, rain: 1.7, pattern: 'dense', veg: true },
+  { id: 'savanna', label: 'САВАНА', group: 'real', t: 0.8, m: 0.35, rain: 0.7, pattern: 'sparse' },
+  { id: 'jungle', label: 'ДЖУНГЛІ', group: 'real', t: 0.9, m: 0.85, rain: 1.7, pattern: 'dense' },
   { id: 'swamp', label: 'БОЛОТА', group: 'real', t: 0.6, m: 0.92, hw: -1, rain: 1.5, pattern: 'marsh' },
-  { id: 'volcanic', label: 'ВУЛКАНІЧНІ ЗЕМЛІ', group: 'real', t: null, m: null, hw: 1.2, rain: 0.6, pattern: 'lava', ownPeaks: true },
+  { id: 'volcanic', label: 'ВУЛКАНІЧНІ ЗЕМЛІ', group: 'real', t: null, m: null, hw: 1.2, rain: 0.6, pattern: 'lava', peaks: true },
 
   { id: 'terra', label: 'ТЕРАФОРМОВАНІ УГІДДЯ', group: 'lore', t: null, m: null, rain: 1, pattern: 'fields' },
   { id: 'urban', label: 'МІСЬКА ЗАБУДОВА', group: 'lore', t: null, m: null, hw: -0.6, rain: 0.8, pattern: 'blocks' },
@@ -25,13 +27,42 @@ export const BIOMES = [
   { id: 'warzone', label: 'ЗОНА БОЙОВИХ ДІЙ', group: 'lore', t: null, m: null, rain: 0.7, pattern: 'craters' },
   { id: 'glassed', label: 'ОСКЛІНІЛІ ПУСТКИ', group: 'lore', t: null, m: null, rain: 0.2, pattern: 'glass' },
   { id: 'toxic', label: 'ТОКСИЧНІ ПУСТКИ', group: 'lore', t: null, m: null, rain: 0.5, pattern: 'crosses' },
-  { id: 'crystal', label: 'КРИСТАЛІЧНІ ПОЛЯ', group: 'lore', t: null, m: null, hw: 0.4, rain: 0.4, pattern: 'triangles', ownPeaks: true },
-  { id: 'fungal', label: 'ГРИБНІ ЛІСИ', group: 'lore', t: null, m: 0.75, rain: 1.2, pattern: 'blobs', veg: true },
-  { id: 'xeno', label: 'КСЕНОФЛОРА', group: 'lore', t: null, m: 0.7, rain: 1.3, pattern: 'xeno', veg: true },
+  { id: 'crystal', label: 'КРИСТАЛІЧНІ ПОЛЯ', group: 'lore', t: null, m: null, hw: 0.4, rain: 0.4, pattern: 'triangles', peaks: true },
+  { id: 'fungal', label: 'ГРИБНІ ЛІСИ', group: 'lore', t: null, m: 0.75, rain: 1.2, pattern: 'blobs' },
+  { id: 'xeno', label: 'КСЕНОФЛОРА', group: 'lore', t: null, m: 0.7, rain: 1.3, pattern: 'xeno' },
   { id: 'paracausal', label: 'ПАРАКАУЗАЛЬНА АНОМАЛІЯ', group: 'lore', t: null, m: null, rain: 0.8, pattern: 'rings' },
 ];
 
 export const DEFAULT_SHARES = { grass: 80, forest: 20 };
+
+export const PATTERNS = [
+  { id: null, label: 'БЕЗ ВІЗЕРУНКА' },
+  { id: 'stipple', label: 'КРАПКИ' },
+  { id: 'dense', label: 'ГУСТІ КРАПКИ' },
+  { id: 'sparse', label: 'РІДКІ КРАПКИ' },
+  { id: 'xeno', label: 'НЕРІВНІ КРАПКИ' },
+  { id: 'blobs', label: 'ПЛЯМИ' },
+  { id: 'tufts', label: 'ТРАВА' },
+  { id: 'conifer', label: 'ЯЛИНКИ' },
+  { id: 'dashes', label: 'РИСКИ' },
+  { id: 'marsh', label: 'ОСОКА' },
+  { id: 'dunes', label: 'ДЮНИ' },
+  { id: 'hatch', label: 'ШТРИХУВАННЯ' },
+  { id: 'fields', label: 'ПОЛЯ' },
+  { id: 'blocks', label: 'КВАРТАЛИ' },
+  { id: 'ruins', label: 'РУЇНИ' },
+  { id: 'crosses', label: 'ХРЕСТИКИ' },
+  { id: 'triangles', label: 'ТРИКУТНИКИ' },
+  { id: 'craters', label: 'ВИРВИ' },
+  { id: 'rings', label: 'КІЛЬЦЯ' },
+  { id: 'glass', label: 'ТРІЩИНИ' },
+  { id: 'lava', label: 'ЛАВА' },
+  { id: 'icecracks', label: 'КРИГА' },
+  { id: 'polygons', label: 'ПОЛІГОНИ' },
+];
+
+// Рослинні візерунки не малюються на високих гірських смугах.
+export const VEG_PATTERNS = new Set(['stipple', 'dense', 'sparse', 'xeno', 'blobs', 'tufts', 'conifer']);
 
 // --- візерунки: покриття 0..1 в пікселі (x, y) ---
 
