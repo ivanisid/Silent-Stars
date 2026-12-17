@@ -313,6 +313,10 @@ export const LOOKS = [
   { id: 'snapshot', label: 'ЗНІМОК', group: 'ЕКРАННІ' },
   { id: 'console', label: 'ПУЛЬТ', group: 'ЕКРАННІ' },
   { id: 'graphite', label: 'ГРАФІТ', group: 'ЕКРАННІ' },
+  { id: 'analytic', label: 'АНАЛІТИЧНИЙ', group: 'АНАЛІТИЧНІ' },
+  { id: 'cadastre', label: 'КАДАСТР', group: 'АНАЛІТИЧНІ' },
+  { id: 'infrared', label: 'ІЧ-СУПУТНИК', group: 'СУПУТНИКОВІ' },
+  { id: 'meteo', label: 'МЕТЕО', group: 'СУПУТНИКОВІ' },
 ];
 const LOOK_GROUPS = [...new Set(LOOKS.map((l) => l.group))];
 

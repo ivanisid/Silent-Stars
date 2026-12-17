@@ -2099,6 +2099,51 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
   --map-font-serif: 'Rajdhani', sans-serif; --map-label-upper: 1;
 }
 
+/* Аналітичні стилі: --map-contour-step — крок густих ізоліній (частка висоти), --map-parcels — лінії полів
+   на пологих рівнинах, --map-parcel-dark — колір темних ділянок (типово чорний). */
+.ss-mapstyle-analytic {
+  --map-sea-shallow: #1b1b1e; --map-sea-deep: #151517; --map-lake: #b9b9bb; --map-coast: #77706b; --map-river: #c9c9cb;
+  --map-grid: #ffffff2e; --map-label-ink: #f4f1ee; --map-label-halo: #151517; --map-label-water: #c9c9cb;
+  --map-select: #ff3d6e; --map-faction-ink: #ff7aa2; --map-symbol-ink: #d9cfc7;
+  --map-flat-land: #4b3f37; --map-flat-biome: 0.22; --map-flat-contour: #625349; --map-flat-sea-contour: #232327;
+  --map-contour-step: 0.022; --map-parcels: #6e5e53;
+  --map-faction-1: #ff2d6a; --map-faction-2: #ff8fb1; --map-faction-3: #e0453a; --map-faction-4: #f2c2a0;
+  --map-faction-5: #b8306a; --map-faction-6: #ffffff; --map-faction-7: #c96a8a; --map-faction-8: #9a8f88;
+  --map-tone-sat: 0.3; --map-tone-light: 0.45; --map-tone-ink: 0.8; --map-tone-tint: #2a2420; --map-tone-amount: 0.5;
+  --map-font-serif: 'Rajdhani', sans-serif; --map-label-upper: 1;
+}
+.ss-mapstyle-cadastre {
+  --map-sea-shallow: #dde4e6; --map-sea-deep: #d2dadc; --map-lake: #cfdadd; --map-coast: #6f7b80; --map-river: #7f9aa6;
+  --map-grid: #2a25222b; --map-label-ink: #2a2522; --map-label-halo: #f4f0e8; --map-label-water: #4f6a76;
+  --map-select: #d0453a; --map-faction-ink: #a8323a; --map-symbol-ink: #5e554c;
+  --map-flat-land: #ebe5d9; --map-flat-biome: 0.18; --map-flat-contour: #c6bba9; --map-flat-sea-contour: #c2cdd0;
+  --map-contour-step: 0.022; --map-parcels: #d2c8b6; --map-parcel-dark: #8f8472;
+  --map-faction-1: #d0453a; --map-faction-2: #3e6a9a; --map-faction-3: #a8701a; --map-faction-4: #7a5a92;
+  --map-faction-5: #3f7d6a; --map-faction-6: #a0577e; --map-faction-7: #5a3416; --map-faction-8: #4f5b66;
+  --map-tone-sat: 0.4; --map-tone-light: 1.05; --map-tone-ink: 0.9; --map-tone-tint: #ebe5d9; --map-tone-amount: 0.4;
+  --map-font-serif: 'Rajdhani', sans-serif; --map-label-upper: 1;
+}
+.ss-mapstyle-infrared {
+  --map-sea-shallow: #1c1c1c; --map-sea-deep: #141414; --map-lake: #262626; --map-coast: #f2f2f2; --map-river: #b8b8b8;
+  --map-grid: #ffffff5e; --map-label-ink: #ffffff; --map-label-halo: #000000; --map-label-water: #d8d8d8;
+  --map-select: #ffffff; --map-faction-ink: #ffffff; --map-symbol-ink: #e0e0e0; --map-noise: 0.04;
+  --map-mtn-1: #5c5c5c; --map-mtn-2: #747474; --map-mtn-3: #8e8e8e; --map-mtn-4: #aaaaaa; --map-mtn-5: #cacaca;
+  --map-faction-1: #ffffff; --map-faction-2: #bdbdbd; --map-faction-3: #8a8a8a; --map-faction-4: #e6e6e6;
+  --map-faction-5: #a0a0a0; --map-faction-6: #d0d0d0; --map-faction-7: #6e6e6e; --map-faction-8: #f6f6f6;
+  --map-tone-sat: 0; --map-tone-light: 0.62; --map-tone-ink: 0.75; --map-tone-tint: #4a4a4a; --map-tone-amount: 0.35;
+  --map-font-serif: 'Share Tech Mono', monospace; --map-label-upper: 1;
+}
+.ss-mapstyle-meteo {
+  --map-sea-shallow: #08213a; --map-sea-deep: #05172a; --map-lake: #0c2c48; --map-coast: #7fd6ff; --map-river: #4fb0e0;
+  --map-grid: #7fd6ff47; --map-label-ink: #e6f6ff; --map-label-halo: #05172a; --map-label-water: #7fd6ff;
+  --map-select: #ffd24a; --map-faction-ink: #ffffff; --map-symbol-ink: #bfe6ff; --map-noise: 0.03;
+  --map-mtn-1: #2e4656; --map-mtn-2: #405a6a; --map-mtn-3: #557080; --map-mtn-4: #6e8a98; --map-mtn-5: #8fa8b4;
+  --map-faction-1: #ffd24a; --map-faction-2: #ff7a5a; --map-faction-3: #7affc0; --map-faction-4: #ff8ad8;
+  --map-faction-5: #c0a0ff; --map-faction-6: #ffffff; --map-faction-7: #5ae0ff; --map-faction-8: #ffb04a;
+  --map-tone-sat: 0.25; --map-tone-light: 0.5; --map-tone-ink: 0.8; --map-tone-tint: #10324a; --map-tone-amount: 0.5;
+  --map-font-serif: 'Share Tech Mono', monospace; --map-label-upper: 1;
+}
+
 /* Мапа сектора (ГМ-панель → ЗОРЯНІ МАПИ): палітра полотна. */
 :root {
   --sector-bg: #0c0d12; --sector-field: #13141b; --sector-edge: #3a3d4c; --sector-hex: #2c2f3b; --sector-num: #727789;
