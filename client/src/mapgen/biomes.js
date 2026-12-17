@@ -31,11 +31,15 @@ export const BIOMES = [
   { id: 'fungal', label: 'ГРИБНІ ЛІСИ', group: 'lore', t: null, m: 0.75, rain: 1.2, pattern: 'blobs', symbol: 'mushroom' },
   { id: 'xeno', label: 'КСЕНОФЛОРА', group: 'lore', t: null, m: 0.7, rain: 1.3, pattern: 'xeno', symbol: 'tendril' },
   { id: 'paracausal', label: 'ПАРАКАУЗАЛЬНА АНОМАЛІЯ', group: 'lore', t: null, m: null, rain: 0.8, pattern: 'rings', symbol: 'rings' },
+
+  { id: 'regolith', label: 'РЕГОЛІТ', group: 'space', t: null, m: null, rain: 0, pattern: 'sparse', symbol: 'pit', peaks: true },
+  { id: 'maria', label: 'БАЗАЛЬТОВІ РІВНИНИ', group: 'space', t: null, m: null, hw: -1.2, rain: 0, pattern: null, symbol: null, peaks: true },
+  { id: 'asteroid', label: 'АСТЕРОЇДНА ПОРОДА', group: 'space', t: null, m: null, hw: 0.6, rain: 0, pattern: 'hatch', symbol: 'rocks', peaks: true },
 ];
 
 export const DEFAULT_SHARES = { grass: 80, forest: 20 };
 
-// Пресети часток біомів під тип світу. Кожен у сумі 100.
+// Пресети часток біомів під тип світу. Кожен у сумі 100; dry — світ без води.
 export const WORLD_PRESETS = [
   { id: 'temperate', label: 'ПОМІРНИЙ', shares: { grass: 30, forest: 25, steppe: 10, taiga: 10, tundra: 8, desert: 5, savanna: 4, jungle: 4, swamp: 4 } },
   { id: 'desert', label: 'ПУСТЕЛЬНИЙ', shares: { desert: 45, badlands: 25, salt: 12, steppe: 8, savanna: 5, grass: 5 } },
@@ -47,6 +51,8 @@ export const WORLD_PRESETS = [
   { id: 'terraform', label: 'ТЕРАФОРМОВАНИЙ', shares: { terra: 30, urban: 10, grass: 20, badlands: 20, desert: 10, tundra: 10 } },
   { id: 'urban', label: 'МІСТО-СВІТ', shares: { urban: 60, ruins: 15, terra: 10, grass: 15 } },
   { id: 'war', label: 'СПУСТОШЕНИЙ ВІЙНОЮ', shares: { warzone: 25, ruins: 20, glassed: 20, badlands: 15, toxic: 10, urban: 10 } },
+  { id: 'moon', label: 'СУПУТНИК', dry: true, shares: { regolith: 50, maria: 30, asteroid: 10, ice: 10 } },
+  { id: 'asteroid', label: 'АСТЕРОЇД', dry: true, shares: { asteroid: 55, regolith: 30, crystal: 10, ice: 5 } },
   { id: 'xeno', label: 'ЧУЖИЙ', shares: { xeno: 35, crystal: 20, fungal: 20, paracausal: 10, grass: 15 } },
 ];
 
@@ -107,6 +113,7 @@ export const SYMBOLS = [
   { id: 'tower', label: 'ВЕЖІ', r: 6, gap: 3.4 },
   { id: 'ruins', label: 'РУЇНИ', r: 5.5, gap: 2.6 },
   { id: 'crater', label: 'ВИРВИ', r: 5.5, gap: 2.5 },
+  { id: 'pit', label: 'КРАТЕРИ', r: 4.5, gap: 4.2 },
   { id: 'wreck', label: 'УЛАМКИ', r: 6, gap: 3.2 },
   { id: 'cross', label: 'ХРЕСТИ', r: 4, gap: 3 },
   { id: 'hazard', label: 'НЕБЕЗПЕКА', r: 5.5, gap: 3.4 },

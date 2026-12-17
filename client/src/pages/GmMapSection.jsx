@@ -37,7 +37,7 @@ import { BiomesPanel, DecorPanel, FactionsPanel, ReliefPanel, LabelsPanel, MapsB
 // Типові кольори — змінні --map-* з theme.css. Частки біомів завжди в сумі 100.
 
 const STORE = 'ss-mapgen';
-const EDIT_KEYS = ['seed', 'shape', 'gen', 'look', 'shares', 'styles', 'custom', 'water', 'factions', 'zones', 'labels', 'biomeSeed', 'paintIds', 'decor'];
+const EDIT_KEYS = ['seed', 'shape', 'gen', 'look', 'shares', 'styles', 'custom', 'water', 'factions', 'zones', 'labels', 'biomeSeed', 'paintIds', 'decor', 'dry'];
 const pickEdit = (s) => Object.fromEntries(EDIT_KEYS.map((k) => [k, s[k]]));
 const HISTORY_MAX = 100;
 const MERGE_MS = 700;
@@ -132,6 +132,11 @@ function readLook(look) {
       ? { land: hex('--map-flat-land'), biome: num('--map-flat-biome', 0), contour: hex('--map-flat-contour'), seaContour: hex('--map-flat-sea-contour') }
       : null,
     coastDash: raw('--map-coast-dash') || null,
+    coastWidth: num('--map-coast-width', 1),
+    stars: hex('--map-sea-stars'),
+    pixel: num('--map-pixel', 0),
+    noise: num('--map-noise', 0),
+    symbolInk: raw('--map-symbol-ink') || null,
     fonts: raw('--map-font-serif') ? { serif: raw('--map-font-serif'), caps: raw('--map-font-caps') || raw('--map-font-serif') } : null,
     upper: num('--map-label-upper', 0) > 0,
     factionInk: raw('--map-faction-ink') || null,
@@ -146,7 +151,7 @@ function readLook(look) {
 // Кольори значка гори зі стилю мапи; у простих стилях — заливка суші й колір ізоліній.
 function mountainColors(look) {
   if (look.flat) {
-    const ink = toHex(look.ink);
+    const ink = toHex(look.symbolInk || look.ink);
     return { light: look.flat.land, shade: rgbHex(mixRgb(hexRgb(look.flat.land), hexRgb(ink), 0.35)), ink };
   }
   return { light: look.mtn[0], shade: look.mtn[2], ink: look.mtn[4] };
@@ -159,7 +164,7 @@ const mixRgb = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 function biomeFace(look, s) {
   if (!look.flat) return { mid: s.mid, ink: s.ink, fill: s.hi };
   const mid = rgbHex(mixRgb(hexRgb(look.flat.land), hexRgb(s.mid), look.flat.biome));
-  return { mid, ink: toHex(look.ink), fill: mid };
+  return { mid, ink: toHex(look.symbolInk || look.ink), fill: mid };
 }
 
 // Рядки легенди: біоми на мапі (за часткою), гори, видимі фракції й зони з назвою.
@@ -200,6 +205,7 @@ function blankState() {
     biomeSeed: null,
     paintIds: [],
     decor: { ...DECOR },
+    dry: false,
     show: { factions: true, zones: true, labels: true, decor: true },
   };
 }
@@ -550,7 +556,7 @@ export default function GmMapSection() {
     };
   }, [post, redraw]);
 
-  const genKey = JSON.stringify([state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water, state.biomeSeed, state.paintIds, bioTick, state.gen, heightTick,
+  const genKey = JSON.stringify([state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water, state.biomeSeed, state.paintIds, bioTick, state.gen, heightTick, state.dry,
     state.decor.fill, state.decor.marks, state.decor.edges, state.decor.mountains, state.decor.size, state.decor.density]);
   useEffect(() => {
     const t = setTimeout(() => {
@@ -559,6 +565,10 @@ export default function GmMapSection() {
         seaDeep: hexRgb(water.seaDeep),
         lake: hexRgb(water.lake),
         coast: hexRgb(water.coast),
+        coastWidth: look.coastWidth,
+        stars: look.stars && hexRgb(look.stars),
+        pixel: look.pixel,
+        noise: look.noise,
         mtn: look.mtn.map(hexRgb),
         flat: look.flat && {
           land: hexRgb(look.flat.land),
@@ -589,7 +599,7 @@ export default function GmMapSection() {
       const marks = { symbols: d.marks === 'symbols', mountains: d.mountains, size: d.size / 100, density: d.density / 100 };
       const paint = { raster: terrRef.current.bio.slice(), ids: state.paintIds };
       post({
-        id: reqId.current, seed: state.seed, shape: state.shape, gen: state.gen, edits: terrRef.current.height.slice(), hkey: heightTick,
+        id: reqId.current, seed: state.seed, shape: state.shape, gen: state.gen, dry: state.dry, edits: terrRef.current.height.slice(), hkey: heightTick,
         shares: state.shares, pal, defs, biomeSeed: state.biomeSeed, paint, marks,
       });
     }, bioPaintingRef.current ? 0 : 250);
@@ -617,7 +627,7 @@ export default function GmMapSection() {
 
   const editDeps = [
     state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water,
-    state.factions, state.zones, state.labels, state.biomeSeed, state.paintIds, state.gen, state.decor, terrTick, bioTick, heightTick,
+    state.factions, state.zones, state.labels, state.biomeSeed, state.paintIds, state.gen, state.decor, state.dry, terrTick, bioTick, heightTick,
   ];
   useEffect(() => {
     const h = hist.current;
@@ -1239,8 +1249,6 @@ export default function GmMapSection() {
               newSeed={newSeed}
               shape={state.shape}
               setShape={(v) => setState((s) => ({ ...s, shape: v }))}
-              look={state.look}
-              setLook={setLook}
               marks={state.decor.marks}
               biomes={biomes}
               styleOf={styleOf}
@@ -1248,7 +1256,7 @@ export default function GmMapSection() {
               shares={state.shares}
               setShare={setShare}
               api={biomeApi}
-              setShares={(shares) => setState((s) => ({ ...s, shares }))}
+              setWorld={(w) => setState((s) => ({ ...s, shares: { ...w.shares }, dry: !!w.dry }))}
               reshuffle={reshuffle}
               bioTool={bioTool}
               setBioTool={setBioTool}
@@ -1280,6 +1288,8 @@ export default function GmMapSection() {
               changed={waterChanged}
               setWater={(k, v) => setState((s) => ({ ...s, water: { ...s.water, [k]: v } }))}
               reset={() => setState((s) => ({ ...s, water: {} }))}
+              dry={state.dry}
+              setDry={(dry) => setState((s) => ({ ...s, dry }))}
             />
           )}
           {tab === 'factions' && (
@@ -1316,6 +1326,8 @@ export default function GmMapSection() {
           )}
           {tab === 'decor' && (
             <DecorPanel
+              look={state.look}
+              setLook={setLook}
               decor={state.decor}
               setDecor={(patch) => setState((s) => ({ ...s, decor: { ...s.decor, ...patch } }))}
               reset={() => setState((s) => ({ ...s, decor: { ...DECOR } }))}

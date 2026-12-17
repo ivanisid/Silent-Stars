@@ -6,13 +6,13 @@ let base = null;
 let cache = null;
 
 self.onmessage = (ev) => {
-  const { id, seed, shape, gen, edits, hkey, shares, pal, defs, biomeSeed, paint, marks } = ev.data;
+  const { id, seed, shape, gen, dry, edits, hkey, shares, pal, defs, biomeSeed, paint, marks } = ev.data;
   const bkey = `${seed}|${shape}`;
   if (!base || base.key !== bkey) base = { key: bkey, field: baseField(seed, shape), shaped: new Map() };
   if (!base.shaped.has(gen)) base.shaped.set(gen, shapedHeights(seed, base.field, gen));
-  const tkey = `${bkey}|${gen}|${hkey}`;
+  const tkey = `${bkey}|${gen}|${hkey}|${dry ? 1 : 0}`;
   if (!cache || cache.key !== tkey) {
-    const T = terrain(seed, shape, { version: gen, edits, base: base.field, shaped: base.shaped.get(gen) });
+    const T = terrain(seed, shape, { version: gen, dry, edits, base: base.field, shaped: base.shaped.get(gen) });
     cache = { key: tkey, T, grid: heightGrid(T) };
   }
   const r = generate(cache.T, shares, pal, defs, { biomeSeed, paint, marks });

@@ -143,13 +143,14 @@ function worldOf(shares) {
 }
 
 export function BiomesPanel({
-  seedText, setSeedText, applySeed, newSeed, shape, setShape, look, setLook, marks, biomes, styleOf, overridden, shares, setShare, api,
-  setShares, reshuffle, bioTool, setBioTool, bioBrush, setBioBrush, brush, setBrush, clearPaint, hasPaint,
+  seedText, setSeedText, applySeed, newSeed, shape, setShape, marks, biomes, styleOf, overridden, shares, setShare, api,
+  setWorld, reshuffle, bioTool, setBioTool, bioBrush, setBioBrush, brush, setBrush, clearPaint, hasPaint,
 }) {
   const [open, setOpen] = useState(null);
   const groups = [
     { key: 'real', title: 'ПРИРОДНІ' },
     { key: 'lore', title: 'ЛОР' },
+    { key: 'space', title: 'БЕЗПОВІТРЯНІ' },
     { key: 'custom', title: 'ВЛАСНІ' },
   ];
   const create = () => setOpen(api.duplicate('grass'));
@@ -176,18 +177,8 @@ export function BiomesPanel({
         </select>
       </div>
       <div className="ss-mapgen-seed">
-        <span className="lbl">СТИЛЬ</span>
-        <select className="ss-select sm" value={look} onChange={(e) => setLook(e.target.value)} aria-label="СТИЛЬ">
-          {LOOK_GROUPS.map((g) => (
-            <optgroup key={g} label={g}>
-              {LOOKS.filter((s) => s.group === g).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-            </optgroup>
-          ))}
-        </select>
-      </div>
-      <div className="ss-mapgen-seed">
         <span className="lbl">СВІТ</span>
-        <select className="ss-select sm" value={worldOf(shares)} onChange={(e) => setShares({ ...WORLD_PRESETS.find((w) => w.id === e.target.value).shares })} aria-label="СВІТ">
+        <select className="ss-select sm" value={worldOf(shares)} onChange={(e) => setWorld(WORLD_PRESETS.find((w) => w.id === e.target.value))} aria-label="СВІТ">
           {!worldOf(shares) && <option value="">ВЛАСНИЙ</option>}
           {WORLD_PRESETS.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
         </select>
@@ -271,6 +262,12 @@ export const LOOKS = [
   { id: 'night', label: 'НІЧНИЙ', group: 'ПРОСТІ' },
   { id: 'terminal', label: 'ТЕРМІНАЛ', group: 'ПРОСТІ' },
   { id: 'blueprint', label: 'КРЕСЛЕННЯ', group: 'ПРОСТІ' },
+  { id: 'radar', label: 'РАДАР', group: 'ЕКРАННІ' },
+  { id: 'dossier', label: 'ДОСЬЄ', group: 'ЕКРАННІ' },
+  { id: 'snapshot', label: 'ЗНІМОК', group: 'ЕКРАННІ' },
+  { id: 'console', label: 'ПУЛЬТ', group: 'ЕКРАННІ' },
+  { id: 'starmap', label: 'ЗОРЯНА МАПА', group: 'ЕКРАННІ' },
+  { id: 'graphite', label: 'ГРАФІТ', group: 'ЕКРАННІ' },
 ];
 const LOOK_GROUPS = [...new Set(LOOKS.map((l) => l.group))];
 
@@ -282,9 +279,10 @@ export const WATER_KEYS = [
   { k: 'river', v: '--map-river', label: 'РІЧКИ' },
 ];
 
-export function WaterPanel({ water, setWater, reset, changed }) {
+export function WaterPanel({ water, setWater, reset, changed, dry, setDry }) {
   return (
     <div className="ss-mapgen-pad">
+      <Check label="БЕЗ ВОДИ" checked={dry} onChange={setDry} />
       <div className="colors">
         {WATER_KEYS.map((w) => (
           <ColorField key={w.k} label={w.label} value={water[w.k]} onChange={(v) => setWater(w.k, v)} />
@@ -337,12 +335,24 @@ function Check({ label, checked, onChange }) {
   );
 }
 
-export function DecorPanel({ decor: d, setDecor, reset }) {
+export function DecorPanel({ look, setLook, decor: d, setDecor, reset }) {
   const changed = Object.keys(DECOR).some((k) => d[k] !== DECOR[k]);
   const lines = d.grid === 'dots' || d.grid === 'cross';
   const cellLabels = d.grid !== 'tri';
   return (
     <>
+      <div className="ss-biome-group">
+        <div className="gh">СТИЛЬ</div>
+        <div className="ss-mapgen-pad">
+          <select className="ss-select sm" value={look} onChange={(e) => setLook(e.target.value)} aria-label="СТИЛЬ">
+            {LOOK_GROUPS.map((g) => (
+              <optgroup key={g} label={g}>
+                {LOOKS.filter((s) => s.group === g).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+      </div>
       <div className="ss-biome-group">
         <div className="gh">БІОМИ</div>
         <div className="ss-mapgen-pad">

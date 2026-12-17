@@ -344,6 +344,18 @@ function crater(ctx, x, y, r, c) {
   ctx.fill();
 }
 
+function pit(ctx, x, y, r, c, lw, v) {
+  const q = 0.55 + 0.45 * v;
+  ctx.beginPath();
+  ctx.arc(x, y, r * q, 0, TAU);
+  ctx.fillStyle = c.fill;
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x + r * q * 0.15, y + r * q * 0.15, r * q * 0.62, Math.PI * 0.9, Math.PI * 1.8);
+  ctx.stroke();
+}
+
 function wreck(ctx, x, y, r, c, lw, v) {
   ctx.save();
   ctx.translate(x, y);
@@ -412,7 +424,7 @@ function dot(ctx, x, y, r, c) {
 
 const DRAW = {
   tree, pine, jungle, palm, acacia, grass, moss, reeds, flowers, cactus, mushroom, tendril, dunes, rocks, hills,
-  salt, snow, volcano, cracks, crystal, field, city, dome, tower, ruins, crater, wreck, cross, hazard, rings, dot,
+  salt, snow, volcano, cracks, crystal, field, city, dome, tower, ruins, crater, pit, wreck, cross, hazard, rings, dot,
 };
 
 export function drawSymbol(ctx, id, x, y, r, c, v = 0.5) {

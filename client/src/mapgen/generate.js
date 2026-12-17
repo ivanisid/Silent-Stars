@@ -224,13 +224,66 @@ export function baseField(seed, shapeId = 'continent') {
 
 // Рельєф і гідрологія. opts.version — версія алгоритму висот (1 — перша, лишається для
 // збережених мап), opts.edits — ручні зміни висот, opts.base — готовий baseField,
-// opts.shaped — готові висоти версії (shapedHeights), щоб не рахувати їх на кожен мазок.
+// opts.shaped — готові висоти версії (shapedHeights), щоб не рахувати їх на кожен мазок;
+// opts.dry — світ без води.
 export function terrain(seed, shapeId = 'continent', opts = {}) {
   const b = opts.base || baseField(seed, shapeId);
   let e = opts.shaped || b.e;
   if (!opts.shaped && (opts.version || 1) >= 2) e = reshapeHeights(seed, e, b.sea, b.R);
+  if (opts.dry) {
+    e = craters(seed, e, b.sea, b.R);
+    if (opts.edits) e = applyEdits(e, opts.edits, b.R);
+    return dryWorld(seed, shapeId, e, b.R);
+  }
   if (opts.edits) e = applyEdits(e, opts.edits, b.R);
   return hydrology(seed, shapeId, e, b.sea, b.R);
+}
+
+// Світ без води (супутник, астероїд): западини стають низинами, поверхня всіяна кратерами.
+function craters(seed, e0, sea, R) {
+  const e = new Float32Array(N);
+  for (let i = 0; i < N; i++) e[i] = e0[i] > sea ? e0[i] : sea - (sea - e0[i]) * 0.35;
+  const r = rng((seed ^ 0x2c1b3c6d) >>> 0);
+  const count = 70;
+  for (let n = 0; n < count; n++) {
+    const u = r();
+    const rad = 3 + 46 * u * u * u;
+    const cx = r() * GW;
+    const cy = r() * GH;
+    const depth = R * (0.06 + 0.22 * Math.sqrt(rad / 49));
+    const rim = depth * 0.45;
+    const ext = rad * 1.7;
+    const x0 = Math.max(0, Math.floor(cx - ext));
+    const x1 = Math.min(GW - 1, Math.ceil(cx + ext));
+    const y0 = Math.max(0, Math.floor(cy - ext));
+    const y1 = Math.min(GH - 1, Math.ceil(cy + ext));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const t = Math.hypot(x - cx, y - cy) / rad;
+        let d = 0;
+        if (t < 1) d = -depth * (1 - t * t) + rim * t ** 6;
+        else if (t < 1.7) d = rim * (1 - (t - 1) / 0.7) ** 2;
+        else continue;
+        e[y * GW + x] += d;
+      }
+    }
+  }
+  return e;
+}
+
+function dryWorld(seed, shapeId, e, R0) {
+  let minE = Infinity;
+  let maxE = -Infinity;
+  for (let i = 0; i < N; i++) {
+    if (e[i] < minE) minE = e[i];
+    if (e[i] > maxE) maxE = e[i];
+  }
+  const sea = minE - R0 * 0.002;
+  const zero = new Uint8Array(N);
+  return {
+    seed, shape: shapeId, e, sea, R: maxE - sea, minE: sea, dry: true,
+    ocean: zero, lake: zero, lakeField: new Float32Array(N), LT: 1, order: new Int32Array(0), dir: new Int32Array(N).fill(-1),
+  };
 }
 
 // Висоти версії 2: берег і суша лишаються ті самі, але висоти всередині вже не спадають
@@ -714,7 +767,8 @@ export function render(T, biomes, pal, defs) {
   // pal.fill 'biome': суша кольору біому з тінями схилів замість смуг висоти.
   const byBiome = !flat && pal.fill === 'biome';
   const flatCol = byBiome ? defs.map((b) => pal.biomes[b.id].mid) : null;
-  const shade = byBiome ? hillshade(T) : null;
+  // Світ без води — тіні схилів і за висотою: без берегів кратери видно лише так.
+  const shade = byBiome || (T.dry && !flat) ? hillshade(T) : null;
   const bix = pal.edges ? new Uint8Array(W * H).fill(255) : null;
   const inks = defs.map((b) => pal.biomes[b.id].ink);
   const veg = defs.map((b) => VEG_PATTERNS.has(b.pattern));
@@ -771,9 +825,9 @@ export function render(T, biomes, pal, defs) {
           const bi = biomes.biomeAt(x, y);
           if (bix) bix[p] = bi;
           col = ramps[bi][band];
-          if (byBiome) {
+          if (shade) {
             const sv = shade[i00] * w00 + shade[i10] * w10 + shade[i01] * w01 + shade[i11] * w11;
-            const base = flatCol[bi];
+            const base = byBiome ? flatCol[bi] : col;
             col = sv > 0 ? mix(base, [255, 255, 255], sv * 0.35) : mix(base, [0, 0, 0], -sv * 0.3);
           }
           const b = defs[bi];
@@ -831,17 +885,70 @@ export function render(T, biomes, pal, defs) {
     }
   }
 
-  // Лінія берега: водний піксель поруч із сушею.
+  // Лінія берега: водний піксель поруч із сушею; pal.coastWidth — товщина в пікселях.
+  const edge = new Uint8Array(W * H);
   for (let y = 1; y < H - 1; y++) {
     for (let x = 1; x < W - 1; x++) {
       const p = y * W + x;
       if (cls[p] === 0) continue;
-      if (!cls[p - 1] || !cls[p + 1] || !cls[p - W] || !cls[p + W] || !cls[p - W - 1] || !cls[p - W + 1] || !cls[p + W - 1] || !cls[p + W + 1]) {
-        const o = p * 4;
-        px[o] = pal.coast[0];
-        px[o + 1] = pal.coast[1];
-        px[o + 2] = pal.coast[2];
+      if (!cls[p - 1] || !cls[p + 1] || !cls[p - W] || !cls[p + W] || !cls[p - W - 1] || !cls[p - W + 1] || !cls[p + W - 1] || !cls[p + W + 1]) edge[p] = 1;
+    }
+  }
+  const cw = Math.max(1, Math.min(4, Math.round(pal.coastWidth || 1)));
+  for (let k = 2; k <= cw; k++) {
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const p = y * W + x;
+        if (cls[p] === 0 || edge[p]) continue;
+        if (edge[p - 1] === k - 1 || edge[p + 1] === k - 1 || edge[p - W] === k - 1 || edge[p + W] === k - 1) edge[p] = k;
       }
+    }
+  }
+  for (let p = 0; p < W * H; p++) {
+    if (!edge[p]) continue;
+    const o = p * 4;
+    px[o] = pal.coast[0];
+    px[o + 1] = pal.coast[1];
+    px[o + 2] = pal.coast[2];
+  }
+
+  // Екранні стилі: зорі (pal.stars), пікселізація (pal.pixel — розмір блока), зерно (pal.noise).
+  if (pal.stars) {
+    for (let p = 0; p < W * H; p++) {
+      const hv = hash2(p % W, (p / W) | 0, 71);
+      if (hv > 0.0022) continue;
+      const t = 0.35 + 0.65 * (hv / 0.0022);
+      const o = p * 4;
+      for (let k = 0; k < 3; k++) px[o + k] += (pal.stars[k] - px[o + k]) * t;
+    }
+  }
+  const blk = Math.round(pal.pixel || 0);
+  if (blk > 1) {
+    for (let by = 0; by < H; by += blk) {
+      for (let bx = 0; bx < W; bx += blk) {
+        const c = (Math.min(H - 1, by + (blk >> 1)) * W + Math.min(W - 1, bx + (blk >> 1))) * 4;
+        const r = px[c];
+        const g = px[c + 1];
+        const b = px[c + 2];
+        for (let y = by; y < Math.min(H, by + blk); y++) {
+          for (let x = bx; x < Math.min(W, bx + blk); x++) {
+            const o = (y * W + x) * 4;
+            px[o] = r;
+            px[o + 1] = g;
+            px[o + 2] = b;
+          }
+        }
+      }
+    }
+  }
+  if (pal.noise > 0) {
+    const a = pal.noise * 255;
+    for (let p = 0; p < W * H; p++) {
+      const d = (hash2(p % W, (p / W) | 0, 93) - 0.5) * a;
+      const o = p * 4;
+      px[o] += d;
+      px[o + 1] += d;
+      px[o + 2] += d;
     }
   }
   return px;
