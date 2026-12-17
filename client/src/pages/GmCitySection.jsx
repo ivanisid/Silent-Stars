@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { Msg, Panel, useConfirm } from '../components/kit.jsx';
-import { CITY_DEFAULTS, CITY_LOOKS, CITY_TYPES, H, W, drawCity, generateCity, lookOf } from '../mapgen/city.js';
+import { CITY_DEFAULTS, CITY_LOOKS, CITY_TYPES, CITY_WATER, H, W, drawCity, generateCity, lookOf } from '../mapgen/city.js';
 import { ColorField, MapsBar } from './gmmap/panels.jsx';
 
 // ГМ-панель → МІСТА: генератор мап міст (план згори). Місто відтворюється з seed і
@@ -13,7 +13,7 @@ const STORE = 'ss-city';
 const HISTORY_MAX = 100;
 const MERGE_MS = 700;
 const AUTOSAVE_MS = 1500;
-const KEYS = ['seed', 'type', 'size', 'density', 'river', 'walls', 'port', 'look', 'colors'];
+const KEYS = ['seed', 'type', 'size', 'density', 'water', 'walls', 'port', 'look', 'colors'];
 
 const pad = (n) => String(n).padStart(2, '0');
 const clock = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -29,12 +29,14 @@ function fromData(d) {
   if (!d || d.kind !== 'city') return b;
   const s = { ...b };
   for (const k of KEYS) if (d[k] != null) s[k] = d[k];
-  if (!CITY_TYPES.some((t) => t.id === s.type)) s.type = 'old';
+  if (d.water == null && typeof d.river === 'boolean') s.water = d.river ? 'river' : 'none';
+  if (!CITY_TYPES.some((t) => t.id === s.type)) s.type = CITY_DEFAULTS.type;
+  if (!CITY_WATER.some((w) => w.id === s.water)) s.water = CITY_DEFAULTS.water;
   s.look = lookOf(s.look).id;
   if (!s.colors || typeof s.colors !== 'object') s.colors = {};
   return s;
 }
-const toData = (s) => ({ kind: 'city', v: 1, ...Object.fromEntries(KEYS.map((k) => [k, s[k]])) });
+const toData = (s) => ({ kind: 'city', v: 2, ...Object.fromEntries(KEYS.map((k) => [k, s[k]])) });
 
 function loadDraft() {
   let d = null;
@@ -47,7 +49,12 @@ function loadDraft() {
 }
 
 // Палітра стилю з theme.css: клас .ss-city-look-<id> на тимчасовому елементі.
-const PAL_KEYS = ['road', 'ground', 'block', 'building', 'building2', 'landmark', 'edge', 'plaza', 'park', 'tree', 'water', 'bank', 'wall', 'field', 'fieldLine', 'port', 'accent'];
+// Значення none — шар не малюється (порожній рядок для drawCity).
+const PAL_KEYS = [
+  'land', 'water', 'waterDeep', 'relief', 'cityGrid', 'park', 'tree', 'plaza', 'port', 'casing', 'street', 'streetScale',
+  'bank', 'main', 'mainScale', 'mainDash', 'ages', 'buildingEdge', 'buildingGlow', 'building', 'building2', 'tall',
+  'landmark', 'accent', 'wall', 'coast', 'coastWidth', 'glow', 'grid', 'hud',
+];
 const cssName = (k) => `--city-${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
 const palettes = new Map();
 function readPalette(look) {
@@ -57,26 +64,35 @@ function readPalette(look) {
   probe.style.display = 'none';
   document.body.appendChild(probe);
   const cs = getComputedStyle(probe);
-  const pal = Object.fromEntries(PAL_KEYS.map((k) => [k, cs.getPropertyValue(cssName(k)).trim()]));
+  const pal = Object.fromEntries(PAL_KEYS.map((k) => {
+    const v = cs.getPropertyValue(cssName(k)).trim();
+    return [k, v === 'none' ? '' : v];
+  }));
   probe.remove();
   palettes.set(look, pal);
   return pal;
 }
 
 // Кольори, які ГМ може змінити поверх стилю.
+// Показуються лише ті, що є у стилі (не none); у стилі ЕПОХИ будівлі мають кольори за віком.
 const COLOR_KEYS = [
-  { k: 'road', label: 'ВУЛИЦІ' },
-  { k: 'block', label: 'КВАРТАЛИ' },
+  { k: 'land', label: 'СУША' },
+  { k: 'water', label: 'ВОДА' },
+  { k: 'coast', label: 'БЕРЕГ' },
+  { k: 'main', label: 'МАГІСТРАЛІ' },
+  { k: 'street', label: 'ВУЛИЦІ' },
   { k: 'building', label: 'БУДІВЛІ' },
   { k: 'building2', label: 'ВЕЛИКІ БУДІВЛІ' },
-  { k: 'landmark', label: 'ГОЛОВНІ БУДІВЛІ' },
+  { k: 'tall', label: 'ВИСОТКИ' },
+  { k: 'buildingEdge', label: 'КОНТУРИ БУДІВЕЛЬ' },
+  { k: 'landmark', label: 'ГОЛОВНА БУДІВЛЯ' },
   { k: 'plaza', label: 'ПЛОЩА' },
   { k: 'park', label: 'ПАРКИ' },
-  { k: 'water', label: 'РІКА' },
   { k: 'wall', label: 'МУРИ' },
-  { k: 'field', label: 'ПОЛЯ' },
   { k: 'port', label: 'КОСМОПОРТ' },
+  { k: 'accent', label: 'АКЦЕНТ' },
 ];
+const isHex = (v) => /^#[0-9a-f]{6}$/i.test(v || '');
 
 function Field({ label, children }) {
   return (
@@ -113,8 +129,8 @@ export default function GmCitySection() {
 
   const pal = useMemo(() => ({ ...readPalette(state.look), ...state.colors }), [state.look, state.colors]);
   const city = useMemo(
-    () => generateCity({ seed: state.seed, type: state.type, size: state.size, density: state.density, river: state.river, walls: state.walls, port: state.port }),
-    [state.seed, state.type, state.size, state.density, state.river, state.walls, state.port],
+    () => generateCity({ seed: state.seed, type: state.type, size: state.size, density: state.density, water: state.water, walls: state.walls, port: state.port }),
+    [state.seed, state.type, state.size, state.density, state.water, state.walls, state.port],
   );
   const canvasRef = useRef(null);
   const dirty = useRef(false);
@@ -419,7 +435,11 @@ export default function GmCitySection() {
                 <input type="range" min={0} max={100} step={5} value={state.density} onChange={(e) => set({ density: Number(e.target.value) })} aria-label="ЩІЛЬНІСТЬ" />
                 <span className="num v">{state.density}</span>
               </Field>
-              <Check label="РІКА" checked={state.river} onChange={(v) => set({ river: v })} />
+              <Field label="ВОДА">
+                <select className="ss-select sm" value={state.water} onChange={(e) => set({ water: e.target.value })} aria-label="ВОДА">
+                  {CITY_WATER.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
+                </select>
+              </Field>
               {state.type === 'old' && <Check label="МУРИ" checked={state.walls} onChange={(v) => set({ walls: v })} />}
               {state.type === 'modern' && <Check label="КОСМОПОРТ" checked={state.port} onChange={(v) => set({ port: v })} />}
             </div>
@@ -435,7 +455,7 @@ export default function GmCitySection() {
               <div className="ss-biome-group">
                 <div className="gh">КОЛЬОРИ</div>
                 <div className="ss-sector-colors">
-                  {COLOR_KEYS.map(({ k, label }) => (
+                  {COLOR_KEYS.filter(({ k }) => isHex(pal[k])).map(({ k, label }) => (
                     <ColorField key={k} label={label} value={pal[k]} onChange={(v) => setColor(k, v)} />
                   ))}
                 </div>
