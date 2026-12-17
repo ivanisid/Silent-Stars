@@ -3,8 +3,7 @@
 // по краях гексів, назви сусідніх секторів по краях, нотатки під мапою.
 // Кольори — палітра стилю з theme.css (--sector-*) з правками ГМа поверх, її збирає редактор.
 
-export const HEX_W = { min: 70, max: 220, def: 120 }; // ширина гекса (між кутами), px полотна
-export const HEX_H = { min: 60, max: 200, def: 104 }; // висота гекса (між гранями), px полотна
+const HEX = 60; // радіус гекса (центр–кут), px полотна
 const M = 64; // поле навколо сітки для назв сусідів
 const TITLE = 64;
 const SQ3 = Math.sqrt(3);
@@ -48,15 +47,15 @@ export const hexId = (c, r) => `${String(c + 1).padStart(2, '0')}${String(r + 1)
 
 // Геометрія гекса: hw — половина ширини (центр–кут), hh — половина висоти (центр–грань),
 // u — радіус правильного гекса, що вміщається, k — масштаб значків і шрифтів відносно гекса 60px.
-export function geom(s) {
-  const hw = (s.hexW || HEX_W.def) / 2;
-  const hh = (s.hexH || HEX_H.def) / 2;
+export function geom() {
+  const hw = HEX;
+  const hh = (HEX * SQ3) / 2;
   const u = Math.min(hw, (hh * 2) / SQ3);
   return { hw, hh, u, k: u / 60 };
 }
 
 export function gridSize(s) {
-  const { hw, hh } = geom(s);
+  const { hw, hh } = geom();
   return { w: 1.5 * hw * s.cols + 0.5 * hw, h: hh * (2 * s.rows + 1) };
 }
 
@@ -71,7 +70,7 @@ export function canvasSize(s, notesH) {
 }
 
 export function hitHex(s, x, y) {
-  const G = geom(s);
+  const G = geom();
   const ry = (G.hh * 2) / SQ3;
   let best = null;
   let bd = 0.76;
@@ -189,7 +188,7 @@ function pill(ctx, text, x, y, c, vertical, font) {
 // s — стан мапи; c — палітра; ui — { selected: {c, r}, hover: {c, r}, routeFrom: worldId } або null.
 export function drawSector(ctx, s, c, title, ui) {
   const { cols, rows } = s;
-  const G = geom(s);
+  const G = geom();
   const { hw, hh, u } = G;
   const L = lookOf(s.look);
   const FONT = FONTS[L.font];
