@@ -35,6 +35,21 @@ export const BIOMES = [
 
 export const DEFAULT_SHARES = { grass: 80, forest: 20 };
 
+// Пресети часток біомів під тип світу. Кожен у сумі 100.
+export const WORLD_PRESETS = [
+  { id: 'temperate', label: 'ПОМІРНИЙ', shares: { grass: 30, forest: 25, steppe: 10, taiga: 10, tundra: 8, desert: 5, savanna: 4, jungle: 4, swamp: 4 } },
+  { id: 'desert', label: 'ПУСТЕЛЬНИЙ', shares: { desert: 45, badlands: 25, salt: 12, steppe: 8, savanna: 5, grass: 5 } },
+  { id: 'ice', label: 'КРИЖАНИЙ', shares: { ice: 40, tundra: 35, taiga: 15, badlands: 5, salt: 5 } },
+  { id: 'volcanic', label: 'ВУЛКАНІЧНИЙ', shares: { volcanic: 40, badlands: 25, glassed: 10, desert: 10, steppe: 10, toxic: 5 } },
+  { id: 'jungle', label: 'ТРОПІЧНИЙ', shares: { jungle: 45, savanna: 20, swamp: 15, grass: 10, forest: 10 } },
+  { id: 'swamp', label: 'БОЛОТЯНИЙ', shares: { swamp: 40, forest: 20, jungle: 15, fungal: 15, grass: 10 } },
+  { id: 'steppe', label: 'СТЕПОВИЙ', shares: { steppe: 45, grass: 25, savanna: 15, badlands: 10, forest: 5 } },
+  { id: 'terraform', label: 'ТЕРАФОРМОВАНИЙ', shares: { terra: 30, urban: 10, grass: 20, badlands: 20, desert: 10, tundra: 10 } },
+  { id: 'urban', label: 'МІСТО-СВІТ', shares: { urban: 60, ruins: 15, terra: 10, grass: 15 } },
+  { id: 'war', label: 'СПУСТОШЕНИЙ ВІЙНОЮ', shares: { warzone: 25, ruins: 20, glassed: 20, badlands: 15, toxic: 10, urban: 10 } },
+  { id: 'xeno', label: 'ЧУЖИЙ', shares: { xeno: 35, crystal: 20, fungal: 20, paracausal: 10, grass: 15 } },
+];
+
 export const PATTERNS = [
   { id: null, label: 'БЕЗ ВІЗЕРУНКА' },
   { id: 'stipple', label: 'КРАПКИ' },

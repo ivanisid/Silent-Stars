@@ -1171,6 +1171,7 @@ export default function GmMapSection() {
               shares={state.shares}
               setShare={setShare}
               api={biomeApi}
+              setShares={(shares) => setState((s) => ({ ...s, shares }))}
               reshuffle={reshuffle}
               bioTool={bioTool}
               setBioTool={setBioTool}

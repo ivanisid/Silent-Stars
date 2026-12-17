@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SyncBadge } from '../../components/kit.jsx';
-import { BIOMES, PATTERNS, patternCov } from '../../mapgen/biomes.js';
+import { BIOMES, PATTERNS, WORLD_PRESETS, patternCov } from '../../mapgen/biomes.js';
 import { FILL_KINDS, LABEL_KINDS, LINE_KINDS } from '../../mapgen/layers.js';
 import { SHAPES } from '../../mapgen/generate.js';
 import { rng, simplex } from '../../mapgen/noise.js';
@@ -113,9 +113,19 @@ function BiomeRow({ biome, style, value, open, onToggle, onShare, editor }) {
   );
 }
 
+// Пресет світу, частки якого точно збігаються з поточними ('' — частки змінені вручну).
+function worldOf(shares) {
+  const keys = Object.keys(shares).filter((k) => shares[k] > 0);
+  const w = WORLD_PRESETS.find((p) => {
+    const pk = Object.keys(p.shares);
+    return pk.length === keys.length && pk.every((k) => p.shares[k] === shares[k]);
+  });
+  return w ? w.id : '';
+}
+
 export function BiomesPanel({
   seedText, setSeedText, applySeed, newSeed, shape, setShape, look, setLook, biomes, styleOf, overridden, shares, setShare, api,
-  reshuffle, bioTool, setBioTool, bioBrush, setBioBrush, brush, setBrush, clearPaint, hasPaint,
+  setShares, reshuffle, bioTool, setBioTool, bioBrush, setBioBrush, brush, setBrush, clearPaint, hasPaint,
 }) {
   const [open, setOpen] = useState(null);
   const groups = [
@@ -154,6 +164,13 @@ export function BiomesPanel({
               {LOOKS.filter((s) => s.group === g).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
             </optgroup>
           ))}
+        </select>
+      </div>
+      <div className="ss-mapgen-seed">
+        <span className="lbl">СВІТ</span>
+        <select className="ss-select sm" value={worldOf(shares)} onChange={(e) => setShares({ ...WORLD_PRESETS.find((w) => w.id === e.target.value).shares })} aria-label="СВІТ">
+          {!worldOf(shares) && <option value="">ВЛАСНИЙ</option>}
+          {WORLD_PRESETS.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
         </select>
       </div>
       <div className="ss-mapgen-pad tools">
