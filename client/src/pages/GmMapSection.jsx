@@ -10,7 +10,7 @@ import {
 import { makeZip } from '../mapgen/zip.js';
 import { DECOR, drawCompass, drawFrame, drawGridX, drawLegend, drawScale, drawTitle } from '../mapgen/decor.js';
 import { drawMarks } from '../mapgen/symbols.js';
-import { BiomesPanel, DecorPanel, FactionsPanel, ReliefPanel, LabelsPanel, MapsBar, WATER_KEYS, WaterPanel } from './gmmap/panels.jsx';
+import { BiomesPanel, DecorPanel, FactionsPanel, LOOKS, ReliefPanel, LabelsPanel, MapsBar, WATER_KEYS, WaterPanel } from './gmmap/panels.jsx';
 
 // ГМ-панель → МАПИ: генератор континентів і редактор шарів.
 // Рельєф, біоми й вода рахуються у воркері (mapgen/worker.js) → базовий растр + річки.
@@ -218,6 +218,7 @@ function fromData(d) {
   const state = { ...base, gen: 1, show: { ...base.show, ...d.show } };
   for (const k of EDIT_KEYS) if (d[k] != null) state[k] = d[k];
   state.decor = { ...DECOR, ...d.decor };
+  if (!LOOKS.some((l) => l.id === state.look)) state.look = 'standard';
   return { state, terr: decodeRas(d) };
 }
 

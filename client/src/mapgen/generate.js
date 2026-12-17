@@ -768,7 +768,7 @@ export function render(T, biomes, pal, defs) {
   const byBiome = !flat && pal.fill === 'biome';
   const flatCol = byBiome ? defs.map((b) => pal.biomes[b.id].mid) : null;
   // Світ без води — тіні схилів і за висотою: без берегів кратери видно лише так.
-  const shade = byBiome || (T.dry && !flat) ? hillshade(T) : null;
+  const shade = byBiome || T.dry ? hillshade(T, T.dry ? 1.8 : 1) : null;
   const bix = pal.edges ? new Uint8Array(W * H).fill(255) : null;
   const inks = defs.map((b) => pal.biomes[b.id].ink);
   const veg = defs.map((b) => VEG_PATTERNS.has(b.pattern));
@@ -828,7 +828,7 @@ export function render(T, biomes, pal, defs) {
           if (shade) {
             const sv = shade[i00] * w00 + shade[i10] * w10 + shade[i01] * w01 + shade[i11] * w11;
             const base = byBiome ? flatCol[bi] : col;
-            col = sv > 0 ? mix(base, [255, 255, 255], sv * 0.35) : mix(base, [0, 0, 0], -sv * 0.3);
+            col = sv > 0 ? mix(base, [255, 255, 255], sv * 0.35) : mix(base, [0, 0, 0], -sv * (T.dry ? 0.45 : 0.3));
           }
           const b = defs[bi];
           if (lvl) lvl[p] = 1 + band;
@@ -955,10 +955,10 @@ export function render(T, biomes, pal, defs) {
 }
 
 // Тінь схилів на грубій сітці (-1..1), світло з північного заходу.
-function hillshade(T) {
+function hillshade(T, gain = 1) {
   const { e, R } = T;
   const out = new Float32Array(N);
-  const k = 16 / R;
+  const k = (16 * gain) / R;
   const D = 2;
   for (let y = D; y < GH - D; y++) {
     for (let x = D; x < GW - D; x++) {

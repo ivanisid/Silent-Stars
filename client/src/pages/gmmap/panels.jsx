@@ -266,7 +266,6 @@ export const LOOKS = [
   { id: 'dossier', label: 'ДОСЬЄ', group: 'ЕКРАННІ' },
   { id: 'snapshot', label: 'ЗНІМОК', group: 'ЕКРАННІ' },
   { id: 'console', label: 'ПУЛЬТ', group: 'ЕКРАННІ' },
-  { id: 'starmap', label: 'ЗОРЯНА МАПА', group: 'ЕКРАННІ' },
   { id: 'graphite', label: 'ГРАФІТ', group: 'ЕКРАННІ' },
 ];
 const LOOK_GROUPS = [...new Set(LOOKS.map((l) => l.group))];
