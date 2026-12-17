@@ -3,7 +3,7 @@ import { api } from '../api';
 import { Msg, Panel, useConfirm } from '../components/kit.jsx';
 import {
   CITY_DEFAULTS, CITY_DISTRICTS, CITY_LOOKS, CITY_RINGS, CITY_TYPES, CITY_WATER, H, MAX_PORTS, W,
-  districtAt, drawCity, drawDistrictOverlay, generateCity, lookOf,
+  cleanRivers, districtAt, drawCity, drawDistrictOverlay, drawRiverOverlay, generateCity, lookOf,
 } from '../mapgen/city.js';
 import { ColorField, MapsBar } from './gmmap/panels.jsx';
 
@@ -16,7 +16,7 @@ const STORE = 'ss-city';
 const HISTORY_MAX = 100;
 const MERGE_MS = 700;
 const AUTOSAVE_MS = 1500;
-const KEYS = ['seed', 'type', 'size', 'density', 'water', 'walls', 'port', 'ring', 'districts', 'look', 'extrude', 'colors'];
+const KEYS = ['seed', 'type', 'size', 'density', 'water', 'walls', 'port', 'ring', 'districts', 'rivers', 'look', 'extrude', 'colors'];
 
 const pad = (n) => String(n).padStart(2, '0');
 const clock = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -24,7 +24,7 @@ const isField = (el) => !!el?.closest?.('input, textarea, select, [contenteditab
 const newSeed = () => Math.floor(Math.random() * 1e9);
 
 function blank() {
-  return { seed: newSeed(), ...CITY_DEFAULTS, districts: [], look: 'plan', extrude: false, colors: {} };
+  return { seed: newSeed(), ...CITY_DEFAULTS, districts: [], rivers: null, look: 'plan', extrude: false, colors: {} };
 }
 
 function fromData(d) {
@@ -39,6 +39,7 @@ function fromData(d) {
   s.port = Math.min(MAX_PORTS, Math.max(0, Math.round(Number(s.port) || 0)));
   if (!CITY_RINGS.some((w) => w.id === s.ring)) s.ring = CITY_DEFAULTS.ring;
   s.districts = Array.isArray(s.districts) ? s.districts.filter((v) => v && Number.isFinite(v.x) && Number.isFinite(v.y) && CITY_DISTRICTS.some((t) => t.id === v.t)) : [];
+  s.rivers = cleanRivers(s.rivers);
   s.look = lookOf(s.look).id;
   if (!s.colors || typeof s.colors !== 'object') s.colors = {};
   return s;
@@ -125,6 +126,8 @@ export default function GmCitySection() {
   const [meta, setMeta] = useState(initial.meta);
   const [tab, setTab] = useState('city');
   const [brush, setBrush] = useState('residential');
+  const [sel, setSel] = useState(null);
+  const [dragPts, setDragPts] = useState(null);
   const [seedText, setSeedText] = useState(String(initial.state.seed));
   const [maps, setMaps] = useState([]);
   const [listOpen, setListOpen] = useState(false);
@@ -139,11 +142,14 @@ export default function GmCitySection() {
   const city = useMemo(
     () => generateCity({
       seed: state.seed, type: state.type, size: state.size, density: state.density, water: state.water,
-      walls: state.walls, port: state.port, ring: state.ring, districts: state.districts,
+      walls: state.walls, port: state.port, ring: state.ring, districts: state.districts, rivers: state.rivers,
     }),
-    [state.seed, state.type, state.size, state.density, state.water, state.walls, state.port, state.ring, state.districts],
+    [state.seed, state.type, state.size, state.density, state.water, state.walls, state.port, state.ring, state.districts, state.rivers],
   );
   const canvasRef = useRef(null);
+  const drag = useRef(null);
+  const riverTab = tab === 'rivers' && state.water === 'river';
+  const rivers = dragPts || state.rivers || city.riverCtrl || [];
   const dirty = useRef(false);
   const skipDirty = useRef(true);
   const savingRef = useRef(false);
@@ -153,15 +159,26 @@ export default function GmCitySection() {
 
   // ---------- малювання ----------
 
+  // Карта малюється в буфер; поверх — шари редакторів (перетягування точок не перемальовує місто).
+  const base = useMemo(() => {
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    drawCity(c.getContext('2d'), city, pal, { extrude: state.extrude });
+    return c;
+  }, [city, pal, state.extrude]);
+
   useEffect(() => {
     const cv = canvasRef.current;
     if (!cv) return;
     if (cv.width !== W) cv.width = W;
     if (cv.height !== H) cv.height = H;
     const ctx = cv.getContext('2d');
-    drawCity(ctx, city, pal, { extrude: state.extrude });
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(base, 0, 0);
     if (tab === 'districts') drawDistrictOverlay(ctx, city, pal.accent, brush === 'auto' ? null : brush);
-  }, [city, pal, state.extrude, tab, brush]);
+    if (riverTab) drawRiverOverlay(ctx, rivers, pal.accent, pal.land, sel, W / (cv.clientWidth || W));
+  }, [base, city, pal, tab, brush, riverTab, rivers, sel]);
 
   const renderFull = useCallback(() => {
     const L = live.current;
@@ -369,6 +386,98 @@ export default function GmCitySection() {
     const rest = state.districts.filter((v) => Math.hypot(v.x - sd.x, v.y - sd.y) > 1);
     set({ districts: brush === 'auto' ? rest : [...rest, { x: sd.x, y: sd.y, t: brush }] });
   };
+  // Редактор рік: точки тягнуться; клік по ріці вставляє точку; клік поряд із вибраною
+  // рікою — додає точку до ближчого кінця.
+  const toMap = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return [((e.clientX - rect.left) / rect.width) * W, ((e.clientY - rect.top) / rect.height) * H, W / rect.width];
+  };
+  const commitRivers = (next) => set({ rivers: next.map((c) => c.map((p) => [Math.round(p[0]), Math.round(p[1])])) });
+  const riverDown = (e) => {
+    if (!riverTab) return;
+    const [x, y, k] = toMap(e);
+    const cur = rivers.map((c) => c.map((p) => [...p]));
+    const hitR = 16 * k;
+    let best = null;
+    cur.forEach((c, ri) => c.forEach((p, pi) => {
+      const d = Math.hypot(p[0] - x, p[1] - y);
+      if (d < hitR && (!best || d < best.d)) best = { d, ri, pi };
+    }));
+    if (best) {
+      setSel([best.ri, best.pi]);
+      drag.current = { ri: best.ri, pi: best.pi, pts: cur, moved: false };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
+    // Відрізок між контрольними точками.
+    let seg = null;
+    cur.forEach((c, ri) => {
+      for (let i = 0; i < c.length - 1; i++) {
+        const [ax, ay] = c[i];
+        const [bx, by] = c[i + 1];
+        const L2 = (bx - ax) ** 2 + (by - ay) ** 2 || 1;
+        const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L2));
+        const d = Math.hypot(ax + (bx - ax) * t - x, ay + (by - ay) * t - y);
+        if (d < 22 * k && (!seg || d < seg.d)) seg = { d, ri, i };
+      }
+    });
+    if (seg) {
+      cur[seg.ri].splice(seg.i + 1, 0, [x, y]);
+      setSel([seg.ri, seg.i + 1]);
+      drag.current = { ri: seg.ri, pi: seg.i + 1, pts: cur, moved: true };
+      setDragPts(cur);
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
+    if (sel && cur[sel[0]]) {
+      const c = cur[sel[0]];
+      const first = Math.hypot(c[0][0] - x, c[0][1] - y) < Math.hypot(c[c.length - 1][0] - x, c[c.length - 1][1] - y);
+      if (first) c.unshift([x, y]);
+      else c.push([x, y]);
+      setSel([sel[0], first ? 0 : c.length - 1]);
+      commitRivers(cur);
+      return;
+    }
+    setSel(null);
+  };
+  const riverMove = (e) => {
+    const dr = drag.current;
+    if (!dr) return;
+    const [x, y] = toMap(e);
+    dr.pts[dr.ri][dr.pi] = [Math.max(0, Math.min(W, x)), Math.max(0, Math.min(H, y))];
+    dr.moved = true;
+    setDragPts(dr.pts.map((c) => c.slice()));
+  };
+  const riverUp = () => {
+    const dr = drag.current;
+    drag.current = null;
+    if (dr?.moved) commitRivers(dr.pts);
+    setDragPts(null);
+  };
+  const addRiver = () => {
+    const cur = rivers.map((c) => c.map((p) => [...p]));
+    const y = H * (0.3 + ((cur.length * 0.37) % 0.4));
+    cur.push([[0, y], [W * 0.33, y - 60], [W * 0.66, y + 60], [W, y]]);
+    setSel([cur.length - 1, null]);
+    commitRivers(cur);
+  };
+  const delPoint = () => {
+    if (!sel || sel[1] == null) return;
+    const cur = rivers.map((c) => c.map((p) => [...p]));
+    if (cur[sel[0]].length <= 2) return;
+    cur[sel[0]].splice(sel[1], 1);
+    setSel([sel[0], null]);
+    commitRivers(cur);
+  };
+  const delRiver = () => {
+    if (!sel) return;
+    const cur = rivers.filter((_, i) => i !== sel[0]);
+    setSel(null);
+    commitRivers(cur);
+  };
+  const selRiver = sel && rivers[sel[0]];
+  const canDelPoint = !!selRiver && sel[1] != null && sel[1] < selRiver.length && selRiver.length > 2;
+
   const districtTypes = CITY_DISTRICTS.filter((d) => state.type === 'modern' || d.old);
 
   const setColor = (k, v) => setState((s) => ({ ...s, colors: { ...s.colors, [k]: v } }));
@@ -376,6 +485,11 @@ export default function GmCitySection() {
   useEffect(() => {
     const key = (e) => {
       const mod = e.ctrlKey || e.metaKey;
+      if (riverTab && !mod && !isField(e.target) && (e.key === 'Delete' || e.key === 'Backspace') && canDelPoint) {
+        e.preventDefault();
+        delPoint();
+        return;
+      }
       if (mod && !isField(e.target) && (e.key === 'z' || e.key === 'Z' || e.key === 'y')) {
         e.preventDefault();
         if (e.key === 'y' || e.shiftKey) redo();
@@ -405,8 +519,10 @@ export default function GmCitySection() {
   const tabs = [
     { id: 'city', label: 'МІСТО' },
     { id: 'districts', label: 'РАЙОНИ' },
+    ...(state.water === 'river' ? [{ id: 'rivers', label: 'РІКИ' }] : []),
     { id: 'look', label: 'ОФОРМЛЕННЯ' },
   ];
+  const curTab = tabs.some((t) => t.id === tab) ? tab : 'city';
 
   return (
     <div className="ss-mapgen-wrap">
@@ -426,16 +542,16 @@ export default function GmCitySection() {
       />
       {error && <Msg kind="err">{error}</Msg>}
       <div className="ss-mapgen">
-        <Panel title={tabs.find((t) => t.id === tab).label} className="ss-mapgen-side">
+        <Panel title={tabs.find((t) => t.id === curTab).label} className="ss-mapgen-side">
           <div className="ss-mapgen-tabs">
             <div className="ss-seg sm">
               {tabs.map((t) => (
-                <button key={t.id} type="button" className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>
+                <button key={t.id} type="button" className={curTab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>{t.label}</button>
               ))}
             </div>
           </div>
 
-          {tab === 'city' && (
+          {curTab === 'city' && (
             <div className="ss-mapgen-pad">
               <Field label="SEED">
                 <input
@@ -500,6 +616,17 @@ export default function GmCitySection() {
             </div>
           )}
 
+          {riverTab && (
+            <div className="ss-mapgen-pad">
+              <div className="acts">
+                <button type="button" className="btn-ghost" onClick={addRiver}>НОВА РІКА</button>
+                <button type="button" className="btn-ghost" disabled={!canDelPoint} onClick={delPoint}>ВИДАЛИТИ ТОЧКУ</button>
+                <button type="button" className="btn-ghost" disabled={!selRiver} onClick={delRiver}>ВИДАЛИТИ РІКУ</button>
+                <button type="button" className="btn-ghost" disabled={!state.rivers} onClick={() => { setSel(null); set({ rivers: null }); }}>СКИНУТИ РІКИ</button>
+              </div>
+            </div>
+          )}
+
           {tab === 'look' && (
             <div className="ss-mapgen-pad">
               <Field label="СТИЛЬ">
@@ -529,7 +656,15 @@ export default function GmCitySection() {
             <button type="button" className="btn" onClick={download}>ЕКСПОРТ PNG</button>
           </div>
           <div className="ss-mapgen-view">
-            <canvas ref={canvasRef} className={tab === 'districts' ? 'paint' : ''} onClick={paintDistrict} />
+            <canvas
+              ref={canvasRef}
+              className={tab === 'districts' ? 'paint' : riverTab ? 'paint edit' : ''}
+              onClick={paintDistrict}
+              onPointerDown={riverDown}
+              onPointerMove={riverMove}
+              onPointerUp={riverUp}
+              onPointerCancel={riverUp}
+            />
           </div>
         </Panel>
       </div>

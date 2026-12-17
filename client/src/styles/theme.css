@@ -2352,6 +2352,7 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 .ss-label-list .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ss-mapgen-view canvas.tool { cursor: crosshair; touch-action: none; }
 .ss-mapgen-view canvas.paint { cursor: crosshair; }
+.ss-mapgen-view canvas.edit { touch-action: none; }
 .ss-biome-group:last-child { padding-bottom: 10px; }
 .ss-mapgen > .ss-panel:last-child { position: sticky; top: 16px; }
 .ss-mapgen-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 10px 0; }

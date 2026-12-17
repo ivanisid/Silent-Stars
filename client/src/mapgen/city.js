@@ -182,6 +182,69 @@ function dirAt(pts, i) {
 
 // ---------------- генерація ----------------
 
+// Ріки: масив кривих, кожна — масив контрольних точок [x, y].
+export function cleanRivers(v) {
+  if (!Array.isArray(v)) return null;
+  const out = [];
+  for (const c of v) {
+    if (!Array.isArray(c)) continue;
+    const pts = c
+      .filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+      .map((p) => [clamp(Math.round(p[0]), 0, W), clamp(Math.round(p[1]), 0, H)]);
+    if (pts.length >= 2) out.push(pts.slice(0, 40));
+  }
+  return out.slice(0, 6);
+}
+
+const toEdge = (p) => {
+  const d = [p[0], W - p[0], p[1], H - p[1]];
+  const m = Math.min(...d);
+  if (m > 60) return p;
+  const k = d.indexOf(m);
+  return k === 0 ? [0, p[1]] : k === 1 ? [W, p[1]] : k === 2 ? [p[0], 0] : [p[0], H];
+};
+
+// Catmull-Rom через контрольні точки, крок ~12 px. Кінець на краю карти виходить за неї.
+export function riverPath(ctrl) {
+  const c = ctrl.map((p) => [p[0], p[1]]);
+  const atEdge = (p) => p[0] <= 4 || p[0] >= W - 4 || p[1] <= 4 || p[1] >= H - 4;
+  const ext = (a, b) => {
+    const dx = a[0] - b[0];
+    const dy = a[1] - b[1];
+    const L = Math.hypot(dx, dy) || 1;
+    return [a[0] + (dx / L) * 220, a[1] + (dy / L) * 220];
+  };
+  if (atEdge(c[0])) c.unshift(ext(c[0], c[1]));
+  if (atEdge(c[c.length - 1])) c.push(ext(c[c.length - 1], c[c.length - 2]));
+  const out = [];
+  for (let i = 0; i < c.length - 1; i++) {
+    const p0 = c[Math.max(0, i - 1)];
+    const p1 = c[i];
+    const p2 = c[i + 1];
+    const p3 = c[Math.min(c.length - 1, i + 2)];
+    const n = Math.max(1, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 12));
+    for (let s = 0; s < n; s++) {
+      const t = s / n;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      out.push([
+        0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+        0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3),
+      ]);
+    }
+  }
+  out.push(c[c.length - 1]);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of out) {
+    x0 = Math.min(x0, p[0]);
+    y0 = Math.min(y0, p[1]);
+    x1 = Math.max(x1, p[0]);
+    y1 = Math.max(y1, p[1]);
+  }
+  out.bb = [x0, y0, x1, y1];
+  return out;
+}
+
 export function generateCity(opts) {
   const o = { ...CITY_DEFAULTS, ...opts };
   if (!PROFILE[o.type]) o.type = 'modern';
@@ -198,6 +261,11 @@ export function generateCity(opts) {
   const r2 = rng(seed + 6); // парки, залізниця, розв'язки, пристані, форми будівель
   const size = clamp(Number(o.size) || 3, 1, 5);
   const dens0 = clamp(Number(o.density) || 0, 0, 100) / 100;
+  // Щільність не розширює місто: вона дрібнить будівлі, частішає вулиці й заповнює ділянки.
+  const bS = 1.35 - dens0 * 0.7;
+  const SS = P.streetSep * (1.25 - dens0 * 0.45);
+  const keepK = 0.6 + dens0 * 0.55;
+  const extraRow = dens0 > 0.6 ? 1 : 0;
   const R = 230 + size * 85;
   const cx = W / 2 + (r() - 0.5) * 120;
   const cy = H / 2 + (r() - 0.5) * 90;
@@ -251,19 +319,39 @@ export function generateCity(opts) {
   const cdy = Math.sin(coastAng);
   let river = null;
   let riverW = 0;
+  let riverCtrl = null;
+  let riverLines = [];
   if (o.water === 'river') {
     const ang = (r() - 0.5) * 1.4 + (r() < 0.5 ? 0 : Math.PI / 2);
     const off = (r() - 0.5) * R * 0.5;
     const ph = r() * 6.28;
     const amp = 50 + r() * 80;
-    const ux = Math.cos(ang);
-    const uy = Math.sin(ang);
-    river = [];
-    for (let t = -1300; t <= 1300; t += 12) {
-      const w = off + amp * Math.sin(t / 260 + ph) + 30 * fbm(nW, t * 0.004, 7.3, 3);
-      river.push([cx + ux * t - uy * w, cy + uy * t + ux * w]);
-    }
     riverW = 40 + size * 8;
+    const user = cleanRivers(o.rivers);
+    if (user) {
+      riverCtrl = user;
+    } else {
+      // Авторіка: меандр, зведений до контрольних точок у межах карти.
+      const ux = Math.cos(ang);
+      const uy = Math.sin(ang);
+      const raw = [];
+      for (let t = -1300; t <= 1300; t += 12) {
+        const w = off + amp * Math.sin(t / 260 + ph) + 30 * fbm(nW, t * 0.004, 7.3, 3);
+        raw.push([cx + ux * t - uy * w, cy + uy * t + ux * w]);
+      }
+      const inMap = (p) => p[0] >= 0 && p[0] <= W && p[1] >= 0 && p[1] <= H;
+      const vis = raw.filter(inMap);
+      const ctrl = [];
+      for (let q = 0; q < vis.length; q += 14) ctrl.push(vis[q]);
+      if (vis.length && ctrl[ctrl.length - 1] !== vis[vis.length - 1]) ctrl.push(vis[vis.length - 1]);
+      if (ctrl.length >= 2) {
+        ctrl[0] = toEdge(ctrl[0]);
+        ctrl[ctrl.length - 1] = toEdge(ctrl[ctrl.length - 1]);
+      }
+      riverCtrl = ctrl.length >= 2 ? [ctrl.map((p) => [Math.round(p[0]), Math.round(p[1])])] : [];
+    }
+    riverLines = riverCtrl.map((c) => riverPath(c));
+    river = riverLines[0] || null;
   }
   for (let j = 0; j < GH; j++) {
     for (let i = 0; i < GW; i++) {
@@ -280,14 +368,20 @@ export function generateCity(opts) {
         w = 0.05 - (fbm(nW, x * 0.0028, y * 0.0028, 5) + 0.55 * (1 - d * 0.9));
       } else if (o.water === 'river') {
         let best = Infinity;
-        for (let q = 0; q < river.length; q += 2) {
-          const dx = river[q][0] - x;
-          const dy = river[q][1] - y;
-          const dd = dx * dx + dy * dy;
-          if (dd < best) best = dd;
+        for (const ln of riverLines) {
+          const bb = ln.bb;
+          if (x < bb[0] - 140 || x > bb[2] + 140 || y < bb[1] - 140 || y > bb[3] + 140) continue;
+          for (let q = 0; q < ln.length; q += 2) {
+            const dx = ln[q][0] - x;
+            const dy = ln[q][1] - y;
+            const dd = dx * dx + dy * dy;
+            if (dd < best) best = dd;
+          }
         }
-        const half = riverW / 2 * (1 + 0.35 * fbm(nW, x * 0.006, y * 0.006, 2));
-        w = (half - Math.sqrt(best)) / 40;
+        if (best < Infinity) {
+          const half = riverW / 2 * (1 + 0.35 * fbm(nW, x * 0.006, y * 0.006, 2));
+          w = (half - Math.sqrt(best)) / 40;
+        }
       }
       wet[k] = w;
     }
@@ -304,7 +398,7 @@ export function generateCity(opts) {
       if (wet[k] > 0) continue;
       let d = footD(x, y);
       if (lobe) d = Math.min(d, (Math.hypot(x - lobe.x, y - lobe.y) / lobe.r) * 0.55 + 0.25);
-      const v = 1.15 - d * (1.25 - dens0 * 0.45) + 0.35 * fbm(nD, x * 0.004, y * 0.004, 4);
+      const v = 1.15 - d * 1.02 + 0.35 * fbm(nD, x * 0.004, y * 0.004, 4);
       dens[k] = clamp(v, 0, 1);
     }
   }
@@ -587,7 +681,7 @@ export function generateCity(opts) {
         if (hash.near(x, y, sepHere * 0.5, (t) => t === fam + level * 2)) break;
         // Не дублювати сусідню паралельну дорогу.
         if (level === 0 && parallelNear(x, y, dx, dy, P.mainSep * 0.4, (t) => t === 0 || t === 1 || t === 4)) break;
-        if (level === 1 && parallelNear(x, y, dx, dy, P.streetSep * 0.45, () => true)) break;
+        if (level === 1 && parallelNear(x, y, dx, dy, SS * 0.45, () => true)) break;
         pts.push([x, y]);
       }
       // Обрізаємо хвіст у воді (міст, що нікуди не веде).
@@ -737,7 +831,7 @@ export function generateCity(opts) {
     }
   };
   runLevel(0, P.mainSep);
-  runLevel(1, P.streetSep);
+  runLevel(1, SS);
 
   // Дочистка доріг: вулиця, що не дійшла до сусідньої, дотягується до неї (Т-перехрестя);
   // короткі тупики обрізаються до останнього перехрестя; лінії згладжуються.
@@ -752,7 +846,7 @@ export function generateCity(opts) {
   roads.forEach((rd, id) => {
     const pts = rd.pts;
     if (pts.length < 3) return;
-    const reach = rd.level ? P.streetSep * 1.4 : P.mainSep * 0.45;
+    const reach = rd.level ? SS * 1.4 : P.mainSep * 0.45;
     for (const end of [0, 1]) {
       const e = end ? pts[pts.length - 1] : pts[0];
       const back = end ? pts[Math.max(0, pts.length - 4)] : pts[Math.min(pts.length - 1, 3)];
@@ -794,11 +888,11 @@ export function generateCity(opts) {
     const first = junc.indexOf(true);
     if (first < 0) {
       // Без жодного перехрестя: коротку вулицю прибираємо.
-      if (rd.level && pts.length * STEP < P.streetSep * 2.5) rd.pts = [];
+      if (rd.level && pts.length * STEP < SS * 2.5) rd.pts = [];
       continue;
     }
     const last = junc.lastIndexOf(true);
-    const limit = (q) => (rd.level ? P.streetSep * (1 + (1 - densAt(q[0], q[1])) * 1.2) * 0.8 : P.mainSep * 0.3);
+    const limit = (q) => (rd.level ? SS * (1 + (1 - densAt(q[0], q[1])) * 1.2) * 0.8 : P.mainSep * 0.3);
     let i0 = 0;
     let i1 = pts.length - 1;
     if (first > 0 && !anchored(pts[0][0], pts[0][1]) && first * STEP < limit(pts[0])) i0 = first;
@@ -1140,22 +1234,22 @@ export function generateCity(opts) {
     const pts = rd.pts;
     const half = roadW(rd.level) / 2 + P.setback;
     for (const side of [1, -1]) {
-      for (let row = 0; row < P.rows; row++) {
+      for (let row = 0; row < P.rows + extraRow; row++) {
         let q = 0;
         while (q < pts.length - 1) {
           const D = DIST[typeAt(pts[q][0], pts[q][1])];
-          if (D.green || row >= D.rows) {
+          if (D.green || row >= D.rows + (D.rows > 1 ? extraRow : 0)) {
             q += 2;
             continue;
           }
           const ind = !!D.ind;
-          const k = D.k * (rd.level === 0 && !ind ? 1.3 : 1);
+          const k = D.k * bS * (rd.level === 0 && !ind ? 1.3 : 1);
           // Спальний район: довгі вузькі панельні будинки з проміжками.
           let bw = (P.bw[0] + r() * (P.bw[1] - P.bw[0])) * k;
           let bd = (P.bd[0] + r() * (P.bd[1] - P.bd[0])) * k;
           if (D.slab) {
-            bw = (o.type === 'old' ? 22 : 30) + r() * 22;
-            bd = 7 + r() * 3;
+            bw = ((o.type === 'old' ? 22 : 30) + r() * 22) * (0.6 + bS * 0.4);
+            bd = (7 + r() * 3) * (0.75 + bS * 0.25);
           }
           // Шукаємо точку на відстані bw уздовж лінії.
           let q2 = q;
@@ -1185,13 +1279,13 @@ export function generateCity(opts) {
           ];
           const [mx, my] = [p0[0] + tx * L / 2 + nx * bd / 2, p0[1] + ty * L / 2 + ny * bd / 2];
           const dd = densAt(mx, my);
-          const keep = (row === 0 ? 0.3 + dd * 1.6 : dd * 1.5 - 0.15) * D.keep;
+          const keep = (row === 0 ? 0.3 + dd * 1.6 : dd * 1.5 - 0.15) * D.keep * keepK;
           if (parkAt(mx, my)) {
             if (row === 0 && r() < 0.5) parks.push(quad(bd, 0));
           } else if (r() < keep) {
             // Не влазить — пробуємо мілкішу будівлю, потім зсуваємося на крок.
             let bp = null;
-            for (const d of [bd, bd * 0.65, P.bd[0] * 0.75]) {
+            for (const d of [bd, bd * 0.65, P.bd[0] * 0.75 * bS]) {
               const t = quad(d, shrink);
               if (free(t)) {
                 bp = t;
@@ -1377,7 +1471,7 @@ export function generateCity(opts) {
   if (station) buildings.push({ p: station.hall, age: 0.35, big: true, tall: false });
 
   return {
-    W, H, type: o.type, layout, cx, cy, R, elev, wet, dens, river, roads, bridges, buildings, parks, trees, wall, gates, ports, pads,
+    W, H, type: o.type, layout, cx, cy, R, elev, wet, dens, river, riverCtrl, roads, bridges, buildings, parks, trees, wall, gates, ports, pads,
     plaza: { ...plaza, r: plazaR, poly: plazaPoly }, parkZones,
     districts: { seeds: seeds.map((sd) => ({ x: sd.x, y: sd.y, type: sd.type, auto: sd.auto })), grid: dGrid, green: greenMask, active }, rounds, rail, railBridges, station, piers, ferries,
   };
@@ -2199,4 +2293,41 @@ function drawHud(ctx, color) {
     ctx.lineTo(x, y + 30);
     ctx.stroke();
   }
+}
+
+// Редактор рік: криві та контрольні точки поверх карти. sel = [ріка, точка] або null.
+export function drawRiverOverlay(ctx, rivers, color, bg, sel, scale = 1) {
+  const k = Math.max(1, Math.min(4, scale));
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  rivers.forEach((ctrl, ri) => {
+    if (ctrl.length < 2) return;
+    const active = sel && sel[0] === ri;
+    const path = riverPath(ctrl);
+    ctx.globalAlpha = active ? 0.95 : 0.6;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = (active ? 3 : 2) * k;
+    ctx.beginPath();
+    path.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+    ctx.stroke();
+    ctx.setLineDash([6 * k, 6 * k]);
+    ctx.lineWidth = 1.5 * k;
+    ctx.beginPath();
+    ctrl.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    ctrl.forEach((p, pi) => {
+      const on = active && sel[1] === pi;
+      ctx.fillStyle = on ? color : bg;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3 * k;
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], (on ? 7 : 5.5) * k + 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
+  });
+  ctx.restore();
 }
