@@ -2099,6 +2099,27 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
   --map-font-serif: 'Rajdhani', sans-serif; --map-label-upper: 1;
 }
 
+/* Мапа сектора (ГМ-панель → ЗОРЯНІ МАПИ): палітра полотна. */
+:root {
+  --sector-bg: #0c0d12; --sector-field: #13141b; --sector-edge: #3a3d4c; --sector-hex: #2c2f3b; --sector-num: #727789;
+  --sector-ink: #f1f3f8; --sector-dim: #a7aec0; --sector-note: #7fb4ff; --sector-route: #5aa8ff;
+  --sector-amber: #f2c94c; --sector-red: #e0605a; --sector-capital: #ff6b6b; --sector-select: #5fd3ea; --sector-hover: #5fd3ea66;
+  --sector-world-1: #4f7dff; --sector-world-2: #a9cfff; --sector-world-3: #eeeeee; --sector-world-4: #6fd1b0;
+  --sector-world-5: #d8a35a; --sector-world-6: #b07ad8;
+  --sector-faction-1: #e0605a; --sector-faction-2: #5aa8ff; --sector-faction-3: #f2c94c; --sector-faction-4: #6fd1b0;
+  --sector-faction-5: #b07ad8; --sector-faction-6: #ff9a5a;
+}
+.ss-sector-item { display: flex; gap: 12px; width: 100%; padding: 6px 14px; background: none; border: 0; border-left: 2px solid transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.ss-sector-item:hover { background: var(--panel-inset); }
+.ss-sector-item.on { border-left-color: var(--accent); background: var(--panel-inset); }
+.ss-sector-item .num { color: var(--text-dim); min-width: 36px; }
+.ss-sector-from { font-size: 12px; letter-spacing: 1px; color: var(--accent); }
+.ss-sector-route .pick { width: 100%; padding: 6px 0; background: none; border: 0; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.ss-sector-route.on .pick { color: var(--text-bright); }
+.ss-faction:has(> .btn-danger) { grid-template-columns: 34px minmax(0, 1fr) auto auto; padding: 4px 0; }
+.ss-mapgen-pad textarea.ss-input { width: 100%; resize: vertical; }
+.ss-mapgen-view.sector canvas { width: auto; max-width: 100%; max-height: calc(100vh - 150px); margin: 0 auto; }
+
 .ss-mapgen-wrap { display: flex; flex-direction: column; gap: 12px; }
 .ss-mapbar { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--panel-border); }
 .ss-mapbar .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
