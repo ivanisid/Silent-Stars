@@ -713,6 +713,154 @@ function lerpColor(stops, t) {
   return `rgb(${Math.round(a[0] + (b[0] - a[0]) * f)},${Math.round(a[1] + (b[1] - a[1]) * f)},${Math.round(a[2] + (b[2] - a[2]) * f)})`;
 }
 
+const rgbOf = (col) => (col && col[0] === '#' ? hexRgb(col) : (String(col).match(/\d+/g) || [0, 0, 0]).slice(0, 3).map(Number));
+const shade = (rgb, k) => `rgb(${Math.round(clamp(rgb[0] * k, 0, 255))},${Math.round(clamp(rgb[1] * k, 0, 255))},${Math.round(clamp(rgb[2] * k, 0, 255))})`;
+
+// Висота будівлі (px): від типу, з розкидом за номером будівлі (той самий для того самого міста).
+function heightOf(b, i, type) {
+  const f = (Math.imul(i + 1, 2654435761) >>> 0) / 4294967296;
+  if (b.tall) return 34 + f * 40;
+  if (b.big) return type === 'old' ? 15 + f * 7 : 12 + f * 10;
+  return type === 'old' ? 4 + f * 5 : (6 + f * 10) * (1 - b.age * 0.5);
+}
+
+// Псевдо-3D: дах зсунутий на висоту вгору й трохи праворуч, видимі стіни — темніші,
+// тіні від світла зліва згори; малюємо від дальніх (вгорі) до ближніх.
+const LEAN = [0.28, -0.72];
+const SUN = [0.55, 0.4];
+function convexHull(pts) {
+  const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [];
+  for (const q of p) {
+    while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop();
+    lo.push(q);
+  }
+  const up = [];
+  for (let i = p.length - 1; i >= 0; i--) {
+    const q = p[i];
+    while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop();
+    up.push(q);
+  }
+  lo.pop();
+  up.pop();
+  return lo.concat(up);
+}
+
+function drawBlocks(ctx, c, pal, ages) {
+  const list = c.buildings.map((b, i) => {
+    let cy = 0;
+    for (const q of b.p) cy += q[1];
+    return { b, h: heightOf(b, i, c.type), y: cy / b.p.length };
+  });
+  list.sort((a, b) => a.y - b.y);
+
+  // Тіні — окремим шаром (щоб тіні не темнішали там, де накладаються).
+  const sh = document.createElement('canvas');
+  sh.width = W;
+  sh.height = H;
+  const g = sh.getContext('2d');
+  // Кожна тінь окремим контуром: один великий контур з тисяч частин браузер заливає в рази повільніше.
+  g.fillStyle = '#000';
+  for (const { b, h } of list) {
+    const p = b.p;
+    const dx = SUN[0] * h;
+    const dy = SUN[1] * h;
+    g.beginPath();
+    if (p.length === 4) {
+      const pts = [];
+      for (const q of p) pts.push(q, [q[0] + dx, q[1] + dy]);
+      const hull = convexHull(pts);
+      g.moveTo(hull[0][0], hull[0][1]);
+      for (let k = 1; k < hull.length; k++) g.lineTo(hull[k][0], hull[k][1]);
+      g.closePath();
+    } else {
+      for (let k = 0; k < p.length; k++) {
+        const a = p[k];
+        const e = p[(k + 1) % p.length];
+        g.moveTo(a[0], a[1]);
+        g.lineTo(e[0], e[1]);
+        g.lineTo(e[0] + dx, e[1] + dy);
+        g.lineTo(a[0] + dx, a[1] + dy);
+        g.closePath();
+      }
+    }
+    g.fill('nonzero');
+  }
+  ctx.save();
+  ctx.globalAlpha = 0.3;
+  ctx.drawImage(sh, 0, 0);
+  ctx.restore();
+
+  const edge = pal.buildingEdge;
+  ctx.lineWidth = 0.8;
+  for (const { b, h } of list) {
+    const p = b.p;
+    const col = ages ? lerpColor(ages, b.age) : b.tall ? pal.tall || pal.building : b.big ? pal.building2 || pal.building : pal.building;
+    const rgb = rgbOf(col);
+    const ox = LEAN[0] * h;
+    const oy = LEAN[1] * h;
+    let area = 0;
+    for (let k = 0; k < p.length; k++) {
+      const a = p[k];
+      const e = p[(k + 1) % p.length];
+      area += a[0] * e[1] - e[0] * a[1];
+    }
+    const sgn = area > 0 ? 1 : -1;
+    // Прямокутник: стіни одним контуром (опукла оболонка основи й даху) — удвічі швидше.
+    if (p.length === 4) {
+      const pts = [];
+      for (const q of p) pts.push(q, [q[0] + ox, q[1] + oy]);
+      const hull = convexHull(pts);
+      ctx.beginPath();
+      ctx.moveTo(hull[0][0], hull[0][1]);
+      for (let k = 1; k < hull.length; k++) ctx.lineTo(hull[k][0], hull[k][1]);
+      ctx.closePath();
+      ctx.fillStyle = shade(rgb, 0.62);
+      ctx.fill();
+      if (edge) {
+        ctx.strokeStyle = edge;
+        ctx.globalAlpha = 0.5;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    } else for (let k = 0; k < p.length; k++) {
+      const a = p[k];
+      const e = p[(k + 1) % p.length];
+      // Зовнішня нормаль ребра; стіна видна, якщо дивиться проти нахилу даху.
+      const nx = (e[1] - a[1]) * sgn;
+      const ny = -(e[0] - a[0]) * sgn;
+      const L = Math.hypot(nx, ny) || 1;
+      const vis = (-nx * LEAN[0] - ny * LEAN[1]) / L;
+      if (vis <= 0) continue;
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(e[0], e[1]);
+      ctx.lineTo(e[0] + ox, e[1] + oy);
+      ctx.lineTo(a[0] + ox, a[1] + oy);
+      ctx.closePath();
+      ctx.fillStyle = shade(rgb, 0.55 + 0.25 * (nx / L > 0 ? 1 : 0.4));
+      ctx.fill();
+      if (edge) {
+        ctx.strokeStyle = edge;
+        ctx.globalAlpha = 0.5;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    }
+    ctx.beginPath();
+    ctx.moveTo(p[0][0] + ox, p[0][1] + oy);
+    for (let k = 1; k < p.length; k++) ctx.lineTo(p[k][0] + ox, p[k][1] + oy);
+    ctx.closePath();
+    ctx.fillStyle = shade(rgb, 1.08);
+    ctx.fill();
+    if (edge) {
+      ctx.strokeStyle = edge;
+      ctx.stroke();
+    }
+  }
+}
+
 // Тло: суша (з тінню рельєфу, якщо pal.relief > 0) і вода — растром 800×600.
 function drawGround(ctx, c, pal) {
   const S = 2;
@@ -797,7 +945,8 @@ function linePath(ctx, pts) {
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 
-export function drawCity(ctx, c, pal) {
+// view.extrude — псевдо-3D: будівлі коробками з тінню, вид згори під нахилом.
+export function drawCity(ctx, c, pal, view = {}) {
   const num = (v, d) => {
     const n = parseFloat(v);
     return Number.isFinite(n) ? n : d;
@@ -919,7 +1068,9 @@ export function drawCity(ctx, c, pal) {
       ctx.stroke();
     }
   };
-  if (ages) {
+  if (view.extrude) {
+    drawBlocks(ctx, c, pal, ages);
+  } else if (ages) {
     const n = 24;
     for (let k = 0; k < n; k++) fillB((b) => Math.floor(b.age * n) === k, lerpColor(ages, (k + 0.5) / n));
   } else {

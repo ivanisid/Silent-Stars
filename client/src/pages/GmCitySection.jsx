@@ -13,7 +13,7 @@ const STORE = 'ss-city';
 const HISTORY_MAX = 100;
 const MERGE_MS = 700;
 const AUTOSAVE_MS = 1500;
-const KEYS = ['seed', 'type', 'size', 'density', 'water', 'walls', 'port', 'look', 'colors'];
+const KEYS = ['seed', 'type', 'size', 'density', 'water', 'walls', 'port', 'look', 'extrude', 'colors'];
 
 const pad = (n) => String(n).padStart(2, '0');
 const clock = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -21,7 +21,7 @@ const isField = (el) => !!el?.closest?.('input, textarea, select, [contenteditab
 const newSeed = () => Math.floor(Math.random() * 1e9);
 
 function blank() {
-  return { seed: newSeed(), ...CITY_DEFAULTS, look: 'plan', colors: {} };
+  return { seed: newSeed(), ...CITY_DEFAULTS, look: 'plan', extrude: false, colors: {} };
 }
 
 function fromData(d) {
@@ -148,15 +148,15 @@ export default function GmCitySection() {
     if (!cv) return;
     if (cv.width !== W) cv.width = W;
     if (cv.height !== H) cv.height = H;
-    drawCity(cv.getContext('2d'), city, pal);
-  }, [city, pal]);
+    drawCity(cv.getContext('2d'), city, pal, { extrude: state.extrude });
+  }, [city, pal, state.extrude]);
 
   const renderFull = useCallback(() => {
     const L = live.current;
     const c = document.createElement('canvas');
     c.width = W;
     c.height = H;
-    drawCity(c.getContext('2d'), L.city, L.pal);
+    drawCity(c.getContext('2d'), L.city, L.pal, { extrude: L.state.extrude });
     return c;
   }, []);
 
@@ -461,6 +461,7 @@ export default function GmCitySection() {
                   {CITY_LOOKS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
                 </select>
               </Field>
+              <Check label="3D" checked={state.extrude} onChange={(v) => set({ extrude: v })} />
               <div className="ss-biome-group">
                 <div className="gh">КОЛЬОРИ</div>
                 <div className="ss-sector-colors">
