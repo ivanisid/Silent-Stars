@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { Msg, Panel, useConfirm } from '../components/kit.jsx';
 import {
-  CITY_DEFAULTS, CITY_DISTRICTS, CITY_LOOKS, CITY_RINGS, CITY_TYPES, CITY_WATER, H, MAX_PORTS, W,
-  cleanRivers, districtAt, drawCity, drawDistrictOverlay, drawRiverOverlay, generateCity, lookOf,
+  CITY_BIOMES, CITY_DEFAULTS, CITY_DISTRICTS, CITY_LOOKS, CITY_RINGS, CITY_TYPES, CITY_WATER, H, MAX_PORTS, W,
+  biomeOf, cleanRivers, districtAt, drawCity, drawDistrictOverlay, drawRiverOverlay, generateCity, lookOf,
 } from '../mapgen/city.js';
 import { ColorField, MapsBar } from './gmmap/panels.jsx';
 
@@ -16,7 +16,7 @@ const STORE = 'ss-city';
 const HISTORY_MAX = 100;
 const MERGE_MS = 700;
 const AUTOSAVE_MS = 1500;
-const KEYS = ['seed', 'type', 'size', 'density', 'water', 'walls', 'port', 'ring', 'districts', 'rivers', 'look', 'extrude', 'colors'];
+const KEYS = ['seed', 'biome', 'type', 'size', 'density', 'water', 'walls', 'port', 'ring', 'districts', 'rivers', 'look', 'extrude', 'colors'];
 
 const pad = (n) => String(n).padStart(2, '0');
 const clock = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -33,6 +33,7 @@ function fromData(d) {
   const s = { ...b };
   for (const k of KEYS) if (d[k] != null) s[k] = d[k];
   if (d.water == null && typeof d.river === 'boolean') s.water = d.river ? 'river' : 'none';
+  s.biome = biomeOf(s.biome).id;
   if (!CITY_TYPES.some((t) => t.id === s.type)) s.type = CITY_DEFAULTS.type;
   if (!CITY_WATER.some((w) => w.id === s.water)) s.water = CITY_DEFAULTS.water;
   if (typeof s.port === 'boolean') s.port = s.port ? 1 : 0;
@@ -61,7 +62,7 @@ function loadDraft() {
 const PAL_KEYS = [
   'land', 'water', 'waterDeep', 'relief', 'cityGrid', 'park', 'tree', 'plaza', 'port', 'casing', 'street', 'streetScale', 'rail',
   'bank', 'main', 'mainScale', 'mainDash', 'ages', 'buildingEdge', 'buildingGlow', 'building', 'building2', 'tall',
-  'accent', 'wall', 'coast', 'coastWidth', 'glow', 'grid', 'hud', 'roofs', 'hatch', 'waterLines', 'grain', 'gridLabel',
+  'accent', 'wall', 'coast', 'coastWidth', 'glow', 'grid', 'hud', 'roofs', 'hatch', 'waterLines', 'grain', 'gridLabel', 'dome', 'domeEdge', 'tunnel',
 ];
 const cssName = (k) => `--city-${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
 const palettes = new Map();
@@ -98,6 +99,7 @@ const COLOR_KEYS = [
   { k: 'park', label: 'ПАРКИ' },
   { k: 'wall', label: 'МУРИ' },
   { k: 'port', label: 'КОСМОПОРТ' },
+  { k: 'dome', label: 'КУПОЛИ' },
   { k: 'accent', label: 'АКЦЕНТ' },
 ];
 const isHex = (v) => /^#[0-9a-f]{6}$/i.test(v || '');
@@ -146,10 +148,10 @@ export default function GmCitySection() {
   }, [state.look, state.colors]);
   const city = useMemo(
     () => generateCity({
-      seed: state.seed, type: state.type, size: state.size, density: state.density, water: state.water,
+      seed: state.seed, biome: state.biome, type: state.type, size: state.size, density: state.density, water: state.water,
       walls: state.walls, port: state.port, ring: state.ring, districts: state.districts, rivers: state.rivers,
     }),
-    [state.seed, state.type, state.size, state.density, state.water, state.walls, state.port, state.ring, state.districts, state.rivers],
+    [state.seed, state.biome, state.type, state.size, state.density, state.water, state.walls, state.port, state.ring, state.districts, state.rivers],
   );
   const canvasRef = useRef(null);
   const drag = useRef(null);
@@ -569,6 +571,19 @@ export default function GmCitySection() {
                 />
                 <button type="button" className="btn-ghost" onClick={rollSeed}>НОВИЙ</button>
               </Field>
+              <Field label="БІОМ">
+                <select
+                  className="ss-select sm"
+                  value={state.biome}
+                  onChange={(e) => {
+                    const b = biomeOf(e.target.value);
+                    set({ biome: b.id, look: b.look, water: b.water, colors: {} });
+                  }}
+                  aria-label="БІОМ"
+                >
+                  {CITY_BIOMES.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                </select>
+              </Field>
               <Field label="ТИП">
                 <div className="ss-seg sm">
                   {CITY_TYPES.map((t) => (
@@ -584,11 +599,11 @@ export default function GmCitySection() {
                 <input type="range" min={0} max={100} step={5} value={state.density} onChange={(e) => set({ density: Number(e.target.value) })} aria-label="ЩІЛЬНІСТЬ" />
                 <span className="num v">{state.density}</span>
               </Field>
-              <Field label="ВОДА">
+              {state.biome !== 'ocean' && <Field label="ВОДА">
                 <select className="ss-select sm" value={state.water} onChange={(e) => set({ water: e.target.value })} aria-label="ВОДА">
                   {CITY_WATER.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
                 </select>
-              </Field>
+              </Field>}
               <Field label="КІЛЬЦЕ">
                 <select className="ss-select sm" value={state.ring} onChange={(e) => set({ ring: e.target.value })} aria-label="КІЛЬЦЕ">
                   {CITY_RINGS.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}

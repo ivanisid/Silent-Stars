@@ -45,6 +45,13 @@ export const CITY_LOOKS = [
   { id: 'winter', label: 'ЗИМА' },
   { id: 'mars', label: 'МАРС' },
   { id: 'thermal', label: 'ТЕПЛОВІЗОР' },
+  { id: 'lunar', label: 'РЕГОЛІТ' },
+  { id: 'desert', label: 'ПІСКИ' },
+  { id: 'ocean', label: 'ОКЕАН' },
+  { id: 'volcanic', label: 'ЛАВА' },
+  { id: 'jungle', label: 'ДЖУНГЛІ' },
+  { id: 'canyon', label: 'КАНЬЙОН' },
+  { id: 'toxic', label: 'ТОКСИН' },
 ];
 export const lookOf = (id) => CITY_LOOKS.find((l) => l.id === id) || CITY_LOOKS[0];
 
@@ -89,7 +96,22 @@ export function districtAt(c, x, y) {
   return c.districts.active[j * DGW + i] ? c.districts.grid[j * DGW + i] : -1;
 }
 
-export const CITY_DEFAULTS = { type: 'modern', size: 3, density: 70, water: 'river', walls: true, port: 1, ring: 'auto' };
+// Біоми: змінюють будову міста; look — стиль, який біом підставляє, water — вода за замовчуванням.
+export const CITY_BIOMES = [
+  { id: 'temperate', label: 'ПОМІРНИЙ', look: 'plan', water: 'river' },
+  { id: 'moon', label: 'СУПУТНИК', look: 'lunar', water: 'none' },
+  { id: 'tundra', label: 'ТУНДРА', look: 'winter', water: 'river' },
+  { id: 'desert', label: 'ПУСТЕЛЯ', look: 'desert', water: 'none' },
+  { id: 'mars', label: 'МАРС', look: 'mars', water: 'none' },
+  { id: 'ocean', label: 'ОКЕАН', look: 'ocean', water: 'islands' },
+  { id: 'volcanic', label: 'ВУЛКАН', look: 'volcanic', water: 'river' },
+  { id: 'jungle', label: 'ДЖУНГЛІ', look: 'jungle', water: 'river' },
+  { id: 'canyon', label: 'КАНЬЙОН', look: 'canyon', water: 'river' },
+  { id: 'toxic', label: 'ТОКСИЧНИЙ СВІТ', look: 'toxic', water: 'coast' },
+];
+export const biomeOf = (id) => CITY_BIOMES.find((b) => b.id === id) || CITY_BIOMES[0];
+
+export const CITY_DEFAULTS = { type: 'modern', size: 3, density: 70, water: 'river', walls: true, port: 1, ring: 'auto', biome: 'temperate' };
 export const MAX_PORTS = 2;
 
 const CS = 4; // клітинка рельєфу й щільності
@@ -258,6 +280,9 @@ export function generateCity(opts) {
   if (!CITY_WATER.some((w) => w.id === o.water)) o.water = 'river';
   if (!CITY_RINGS.some((w) => w.id === o.ring)) o.ring = 'auto';
   const P = PROFILE[o.type];
+  const biome = biomeOf(o.biome).id;
+  // Океан: місто на платформах серед води (пристані й пороми — як для островів).
+  if (biome === 'ocean') o.water = 'islands';
   const seed = (Number(o.seed) || 1) >>> 0;
   const r = rng(seed);
   const nE = simplex(rng(seed + 1));
@@ -270,10 +295,11 @@ export function generateCity(opts) {
   const dens0 = clamp(Number(o.density) || 0, 0, 100) / 100;
   // Щільність не розширює місто: вона дрібнить будівлі, частішає вулиці й заповнює ділянки.
   const bS = 1.35 - dens0 * 0.7;
-  const SS = P.streetSep * (1.25 - dens0 * 0.45);
-  const keepK = 0.6 + dens0 * 0.55;
+  const desert = o.biome === 'desert';
+  const SS = P.streetSep * (1.25 - dens0 * 0.45) * (desert ? 0.85 : 1);
+  const keepK = (0.6 + dens0 * 0.55) * (desert || o.biome === 'tundra' ? 1.25 : 1);
   const extraRow = dens0 > 0.6 ? 1 : 0;
-  const R = 230 + size * 85;
+  const R = (230 + size * 85) * (biome === 'tundra' ? 0.85 : 1);
   const cx = W / 2 + (r() - 0.5) * 120;
   const cy = H / 2 + (r() - 0.5) * 90;
   // Схема магістралей — своя для кожного міста (seed): сітка, одне чи два кільця, дуга,
@@ -317,6 +343,139 @@ export function generateCity(opts) {
   // Радіус обрису в напрямку a (для мурів).
   const footR = (a) => 1 / Math.hypot(Math.cos(a - a0) / stretch, Math.sin(a - a0) * Math.sqrt(stretch));
   const wallK = 0.42 + rL() * 0.16;
+
+  // 0. Біом: оболонки (куполи, соти, платформи), кратери, вулкан, каньйон, просіки.
+  const rB = rng(seed + 11);
+  const nB = simplex(rng(seed + 12));
+  const domes = []; // { x, y, r }
+  const craters = []; // [x, y, r]
+  const platforms = []; // { x, y, r, n, rot }
+  const links = []; // пари платформ, з'єднані мостами
+  const clearings = []; // { x, y, r }
+  const hexes = []; // { x, y, poly }
+  let volcano = null;
+  let canyon = null;
+  const inMapM = (x, y, m) => x > m && y > m && x < W - m && y < H - m;
+  if (biome === 'moon' || biome === 'mars') {
+    domes.push({ x: cx, y: cy, r: R * (biome === 'moon' ? 0.42 : 0.38) });
+    const nD2 = biome === 'moon' ? 2 + size : 1 + Math.floor(size / 2);
+    for (let k = 0; k < 300 && domes.length < nD2 + 1; k++) {
+      const a = rB() * Math.PI * 2;
+      const d = R * (0.6 + rB() * 0.55);
+      const rr = R * (0.15 + rB() * 0.13);
+      const x = cx + Math.cos(a) * d;
+      const y = cy + Math.sin(a) * d;
+      if (!inMapM(x, y, rr + 30)) continue;
+      if (domes.some((q) => Math.hypot(q.x - x, q.y - y) < q.r + rr + 45)) continue;
+      domes.push({ x, y, r: rr });
+    }
+    const nC = biome === 'moon' ? 14 + size * 3 : 6;
+    for (let k = 0; k < 400 && craters.length < nC; k++) {
+      const rr = 18 + rB() ** 2 * 110;
+      const x = rB() * W;
+      const y = rB() * H;
+      if (domes.some((q) => Math.hypot(q.x - x, q.y - y) < q.r + rr + 25)) continue;
+      if (craters.some((q) => Math.hypot(q[0] - x, q[1] - y) < q[2] + rr)) continue;
+      craters.push([x, y, rr]);
+    }
+  }
+  if (biome === 'volcanic') {
+    const a = rB() * Math.PI * 2;
+    const vx = clamp(cx + Math.cos(a) * R * 1.3, 140, W - 140);
+    const vy = clamp(cy + Math.sin(a) * R * 1.3, 140, H - 140);
+    volcano = { x: vx, y: vy, r: 130 + size * 10 };
+  }
+  if (biome === 'canyon') {
+    const ph = rB() * 6.28;
+    const amp = 40 + rB() * 60;
+    const ux = Math.cos(a0);
+    const uy = Math.sin(a0);
+    const axis = [];
+    for (let t = -1500; t <= 1500; t += 12) {
+      const w = amp * Math.sin(t / 300 + ph) + 40 * fbm(nB, t * 0.003, 2.1, 3);
+      axis.push([cx + ux * t - uy * w, cy + uy * t + ux * w, t]);
+    }
+    canyon = { axis, half: R * 0.34, ux, uy };
+  }
+  if (biome === 'ocean') {
+    const poly = (n) => (n === 24 ? 24 : n);
+    platforms.push({ x: cx, y: cy, r: R * 0.36, n: 6 + 2 * Math.floor(rB() * 2), rot: rB() * 6.28 });
+    const nPl = 5 + size * 2;
+    for (let k = 0; k < 600 && platforms.length < nPl + 1; k++) {
+      const p = platforms[Math.floor(rB() * platforms.length)];
+      const a = rB() * Math.PI * 2;
+      const rr = R * (0.12 + rB() * 0.12);
+      const gap = 30 + rB() * 45;
+      const d = p.r + rr + gap;
+      const x = p.x + Math.cos(a) * d;
+      const y = p.y + Math.sin(a) * d;
+      if (!inMapM(x, y, rr + 20)) continue;
+      if (platforms.some((q) => Math.hypot(q.x - x, q.y - y) < q.r + rr + 28)) continue;
+      const n = [6, 8, 24, 4][Math.floor(rB() * 4)];
+      platforms.push({ x, y, r: rr, n: poly(n), rot: rB() * 6.28 });
+      links.push([p, platforms[platforms.length - 1]]);
+    }
+  }
+  if (biome === 'jungle') {
+    clearings.push({ x: cx, y: cy, r: R * 0.55 });
+    for (let k = 0; k < 200 && clearings.length < 3 + size; k++) {
+      const a = rB() * Math.PI * 2;
+      const d = R * (0.55 + rB() * 0.6);
+      const x = cx + Math.cos(a) * d;
+      const y = cy + Math.sin(a) * d;
+      const rr = R * (0.22 + rB() * 0.16);
+      if (clearings.some((q) => Math.hypot(q.x - x, q.y - y) < (q.r + rr) * 0.8)) continue;
+      clearings.push({ x, y, r: rr });
+    }
+  }
+  // Радіус правильного многокутника (n сторін) у напрямку a.
+  const polyR = (pl, a) => (pl.n >= 24 ? pl.r : pl.r * Math.cos(Math.PI / pl.n) / Math.cos((((a - pl.rot) % (2 * Math.PI / pl.n)) + 2 * Math.PI / pl.n) % (2 * Math.PI / pl.n) - Math.PI / pl.n));
+  const platformSD = (x, y) => {
+    let best = Infinity;
+    for (const pl of platforms) {
+      const d = Math.hypot(x - pl.x, y - pl.y) - polyR(pl, Math.atan2(y - pl.y, x - pl.x));
+      if (d < best) best = d;
+    }
+    return best;
+  };
+  const inDome = (x, y, m = 0) => domes.some((q) => Math.hypot(x - q.x, y - q.y) < q.r + m);
+  const canyonD = (x, y) => {
+    let best = Infinity;
+    let along = 0;
+    for (let q = 0; q < canyon.axis.length; q += 2) {
+      const dd = (canyon.axis[q][0] - x) ** 2 + (canyon.axis[q][1] - y) ** 2;
+      if (dd < best) {
+        best = dd;
+        along = canyon.axis[q][2];
+      }
+    }
+    return [Math.sqrt(best), along];
+  };
+  const canyonHalf = (x, y) => canyon.half * (1 + 0.25 * fbm(nB, x * 0.004, y * 0.004, 3));
+  const clearAt = (x, y) => {
+    let v = -1;
+    for (const q of clearings) v = Math.max(v, 1 - Math.hypot(x - q.x, y - q.y) / q.r);
+    return v + 0.35 * fbm(nB, x * 0.008, y * 0.008, 3);
+  };
+  // Рельєф біому: кратери, конус вулкана, стіни каньйону.
+  const bElev = (x, y) => {
+    let e = 0;
+    for (const [qx, qy, qr] of craters) {
+      const d = Math.hypot(x - qx, y - qy) / qr;
+      if (d < 1) e -= 0.7 * (1 - d * d);
+      else if (d < 1.35) e += 0.35 * Math.sin(((d - 1) / 0.35) * Math.PI);
+    }
+    if (volcano) {
+      const d = Math.hypot(x - volcano.x, y - volcano.y) / volcano.r;
+      if (d < 0.3) e += 1.4 - (0.3 - d) * 3;
+      else if (d < 1.6) e += 1.4 * Math.exp(-((d - 0.3) ** 2) * 2.2);
+    }
+    if (canyon) {
+      const [d] = canyonD(x, y);
+      e += 1.2 * clamp((d - canyonHalf(x, y)) / 45, 0, 1);
+    }
+    return e;
+  };
 
   // 1. Рельєф і вода. wet > 0 — вода (значення — «глибина» для плавного берега).
   const elev = new Float32Array(GW * GH);
@@ -362,6 +521,37 @@ export function generateCity(opts) {
     riverW = 40 + size * 8;
     riverCtrl = cleanRivers(o.rivers) || [];
   }
+  // Вулкан: потік лави від кратера через карту. Каньйон: ріка по дну.
+  if (o.water === 'river' && !cleanRivers(o.rivers)) {
+    if (volcano) {
+      const ang = Math.atan2(cy - volcano.y, cx - volcano.x) + (rB() < 0.5 ? 0.45 : -0.45);
+      const ctrl = [[volcano.x, volcano.y]];
+      let [x, y] = [volcano.x, volcano.y];
+      for (let k = 1; k < 30; k++) {
+        const a = ang + 0.35 * fbm(nB, k * 0.4, 3.3, 2);
+        x += Math.cos(a) * 140;
+        y += Math.sin(a) * 140;
+        if (!inMapM(x, y, 0)) {
+          ctrl.push(toEdge([clamp(x, 0, W), clamp(y, 0, H)]));
+          break;
+        }
+        ctrl.push([x, y]);
+      }
+      riverCtrl = [ctrl.map((q) => [Math.round(q[0]), Math.round(q[1])])];
+    } else if (canyon) {
+      const vis = canyon.axis.filter((q) => inMapM(q[0], q[1], 0));
+      const ctrl = [];
+      for (let q = 0; q < vis.length; q += 14) ctrl.push([vis[q][0], vis[q][1]]);
+      if (vis.length) ctrl.push([vis[vis.length - 1][0], vis[vis.length - 1][1]]);
+      if (ctrl.length >= 2) {
+        ctrl[0] = toEdge(ctrl[0]);
+        ctrl[ctrl.length - 1] = toEdge(ctrl[ctrl.length - 1]);
+        riverCtrl = [ctrl.map((q) => [Math.round(q[0]), Math.round(q[1])])];
+      }
+    }
+  }
+  if (biome === 'ocean') riverCtrl = [];
+  if (biome === 'canyon' || biome === 'volcanic') riverW = 26 + size * 5;
   riverLines = riverCtrl.map((c) => riverPath(c));
   river = riverLines[0] || null;
   const sea = new Uint8Array(GW * GH);
@@ -370,7 +560,7 @@ export function generateCity(opts) {
       const x = (i + 0.5) * CS;
       const y = (j + 0.5) * CS;
       const k = j * GW + i;
-      elev[k] = fbm(nE, x * 0.0012, y * 0.0012, 4);
+      elev[k] = fbm(nE, x * 0.0012, y * 0.0012, 4) + bElev(x, y);
       const d = Math.hypot(x - cx, y - cy) / R;
       let w = -1;
       if (o.water === 'coast') {
@@ -379,13 +569,14 @@ export function generateCity(opts) {
       } else if (o.water === 'islands') {
         w = 0.05 - (fbm(nW, x * 0.0028, y * 0.0028, 5) + 0.55 * (1 - d * 0.9));
       }
-      if (w > 0) sea[k] = 1;
+      if (biome === 'ocean') w = platformSD(x, y) / 40;
+      if (w > 0 && biome !== 'ocean') sea[k] = 1;
       if (riverLines.length) {
         let best = Infinity;
         for (const ln of riverLines) {
           const bb = ln.bb;
           if (x < bb[0] - 140 || x > bb[2] + 140 || y < bb[1] - 140 || y > bb[3] + 140) continue;
-          for (let q = 0; q < ln.length; q += 2) {
+          for (let q = 0; q < ln.length; q += biome === 'volcanic' || biome === 'canyon' ? 1 : 2) {
             const dx = ln[q][0] - x;
             const dy = ln[q][1] - y;
             const dd = dx * dx + dy * dy;
@@ -414,11 +605,115 @@ export function generateCity(opts) {
       if (wet[k] > 0) continue;
       let d = footD(x, y);
       if (lobe) d = Math.min(d, (Math.hypot(x - lobe.x, y - lobe.y) / lobe.r) * 0.55 + 0.25);
-      const v = 1.15 - d * 1.02 + 0.35 * fbm(nD, x * 0.004, y * 0.004, 4);
+      if (canyon) d = Math.abs(canyonD(x, y)[1]) / (R * 1.6);
+      let v = 1.15 - d * 1.02 + 0.35 * fbm(nD, x * 0.004, y * 0.004, 4);
+      if (domes.length) {
+        let dv = 0;
+        for (const q of domes) {
+          const t = Math.hypot(x - q.x, y - q.y) / q.r;
+          if (t < 1) dv = Math.max(dv, 1.05 - t * 0.45 + 0.2 * fbm(nD, x * 0.01, y * 0.01, 2));
+        }
+        v = biome === 'moon' ? dv : Math.max(dv, v * 0.4);
+      }
+      if (canyon) v *= clamp((canyonHalf(x, y) - canyonD(x, y)[0]) / 25, 0, 1);
+      if (biome === 'ocean') v = Math.max(v, 0.5);
+      if (biome === 'toxic' && v < 0.3) v = 0;
       dens[k] = clamp(v, 0, 1);
     }
   }
+  // Токсичний світ: герметичні шестикутні сектори там, де місто щільне.
+  const hexS = R * 0.24;
+  const hexAt = (x, y) => {
+    // Найближчий центр шестикутної сітки (гострі кути вгору).
+    const qx = x - cx;
+    const qy = y - cy;
+    const q = ((Math.sqrt(3) / 3) * qx - qy / 3) / hexS;
+    const rr = ((2 / 3) * qy) / hexS;
+    let rx = Math.round(q);
+    let ry = Math.round(rr);
+    const rz = Math.round(-q - rr);
+    const dx = Math.abs(rx - q);
+    const dy = Math.abs(ry - rr);
+    const dz = Math.abs(rz + q + rr);
+    if (dx > dy && dx > dz) rx = -ry - rz;
+    else if (dy > dz) ry = -rx - rz;
+    return [rx, ry, cx + hexS * Math.sqrt(3) * (rx + ry / 2), cy + hexS * 1.5 * ry];
+  };
+  const hexInset = (x, y, h) => {
+    // Відстань до межі шестикутника (додатна — всередині).
+    const dx = Math.abs(x - h[2]);
+    const dy = Math.abs(y - h[3]);
+    const ap = (hexS * Math.sqrt(3)) / 2;
+    return Math.min(ap - dx, ap - (dx * 0.5 + dy * (Math.sqrt(3) / 2)));
+  };
+  const hexOn = new Set();
+  if (biome === 'toxic') {
+    for (let j = -8; j <= 8; j++) {
+      for (let i = -10; i <= 10; i++) {
+        const hx = cx + hexS * Math.sqrt(3) * (i + j / 2);
+        const hy = cy + hexS * 1.5 * j;
+        if (!inMapM(hx, hy, hexS * 0.5)) continue;
+        if (bilinear(dens, hx, hy) < 0.35 || bilinear(wet, hx, hy) > 0) continue;
+        hexOn.add(`${i},${j}`);
+        const poly = [];
+        for (let k = 0; k < 6; k++) {
+          const a = Math.PI / 6 + (k / 6) * Math.PI * 2;
+          poly.push([hx + Math.cos(a) * hexS, hy + Math.sin(a) * hexS]);
+        }
+        hexes.push({ x: hx, y: hy, poly });
+      }
+    }
+    for (let j = 0; j < GH; j++) {
+      for (let i = 0; i < GW; i++) {
+        const h = hexAt((i + 0.5) * CS, (j + 0.5) * CS);
+        if (!hexOn.has(`${h[0]},${h[1]}`)) dens[j * GW + i] = 0;
+      }
+    }
+  }
   const densAt = (x, y) => bilinear(dens, x, y);
+
+  // Тундра: вигнуті стіни від вітру з навітряного боку, уступами.
+  const windWalls = [];
+  const windGrid = new Uint8Array(GW * GH);
+  if (biome === 'tundra') {
+    const wa = rB() * Math.PI * 2;
+    for (const [k, span, segs] of [[0.6, 1.1, 5], [0.98, 1.5, 7]]) {
+      for (let sgi = 0; sgi < segs; sgi++) {
+        const t0 = -span + (sgi / segs) * span * 2 + 0.04;
+        const t1 = t0 + (span * 2) / segs - 0.08;
+        const line = [];
+        for (let t = t0; t <= t1; t += 0.02) {
+          const a = wa + t;
+          const rr = R * k * footR(a) * (1 + 0.05 * Math.sin(t * 7)) + (sgi % 2 ? 10 : -10);
+          line.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+        }
+        windWalls.push(line);
+      }
+    }
+    for (const line of windWalls) {
+      for (const [x, y] of line) {
+        const i0 = Math.floor(x / CS);
+        const j0 = Math.floor(y / CS);
+        for (let j = j0 - 2; j <= j0 + 2; j++) for (let i = i0 - 2; i <= i0 + 2; i++) if (i >= 0 && j >= 0 && i < GW && j < GH) windGrid[j * GW + i] = 1;
+      }
+    }
+  }
+  const windAt = (x, y) => windGrid[clamp(Math.floor(y / CS), 0, GH - 1) * GW + clamp(Math.floor(x / CS), 0, GW - 1)] === 1;
+  // Де можна прокладати дороги й ставити будівлі.
+  const roadOk = (x, y) => (biome !== 'moon' || inDome(x, y, -3)) && (!canyon || canyonD(x, y)[0] < canyonHalf(x, y) - 6);
+  const buildOk = (x, y) => {
+    if (!roadOk(x, y)) return false;
+    if (biome === 'mars' && !inDome(x, y, -4) && inDome(x, y, 8)) return false;
+    if (biome === 'moon' && !inDome(x, y, -6)) return false;
+    if (biome === 'ocean' && platformSD(x, y) > -5) return false;
+    if (biome === 'toxic') {
+      const h = hexAt(x, y);
+      return hexOn.has(`${h[0]},${h[1]}`) && hexInset(x, y, h) > 7;
+    }
+    return true;
+  };
+  // Точки, з яких починаються вулиці (куполи, платформи, просіки, соти).
+  const hubs = [...domes, ...platforms, ...clearings, ...hexes].map((q) => [q.x, q.y]);
 
   // 3. Поле напрямків: центри «сіток» районів з власним кутом.
   const grids = [];
@@ -476,6 +771,7 @@ export function generateCity(opts) {
       const pw = (150 + size * 18) * sc;
       const ph = (110 + size * 14) * sc;
       if (ports.some((q) => Math.hypot(q.x - px, q.y - py) < (q.w + pw) * (k < 80 ? 1.2 : 0.75))) continue;
+      if (inDome(px, py, Math.max(pw, ph) * 0.6 + 20)) continue;
       const ux = Math.cos(ang);
       const uy = Math.sin(ang);
       const poly = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([s, t]) => [px + ux * s * pw / 2 - uy * t * ph / 2, py + uy * s * pw / 2 + ux * t * ph / 2]);
@@ -491,6 +787,32 @@ export function generateCity(opts) {
     const dy = y - port.y;
     return Math.abs(dx * port.ux + dy * port.uy) < port.w / 2 + m && Math.abs(-dx * port.uy + dy * port.ux) < port.h / 2 + m;
   });
+
+  // Тунелі: мінімальне дерево між куполами й космопортами (від краю до краю).
+  const tunnels = [];
+  {
+    const nodes = [...domes.map((q) => ({ x: q.x, y: q.y, r: q.r })), ...(domes.length ? ports.map((q) => ({ x: q.x, y: q.y, r: Math.min(q.w, q.h) / 2 })) : [])];
+    const inTree = nodes.map((_, i) => i === 0);
+    for (let n = 1; n < nodes.length; n++) {
+      let best = null;
+      nodes.forEach((a, i) => {
+        if (!inTree[i]) return;
+        nodes.forEach((b, j) => {
+          if (inTree[j]) return;
+          const d = Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
+          if (!best || d < best.d) best = { d, i, j };
+        });
+      });
+      if (!best) break;
+      inTree[best.j] = true;
+      const a = nodes[best.i];
+      const b = nodes[best.j];
+      const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const ux = (b.x - a.x) / L;
+      const uy = (b.y - a.y) / L;
+      tunnels.push([[a.x + ux * (a.r - 6), a.y + uy * (a.r - 6)], [b.x - ux * (b.r - 6), b.y - uy * (b.r - 6)]]);
+    }
+  }
 
   // Площа в центрі.
   const plazaR = o.type === 'old' ? 22 + size * 3 : 30 + size * 4;
@@ -511,7 +833,7 @@ export function generateCity(opts) {
 
   // Мури старого міста: замкнене кільце навколо центру.
   let wall = null;
-  if (o.type === 'old' && o.walls) {
+  if (o.type === 'old' && o.walls && !['moon', 'mars', 'ocean', 'toxic', 'canyon'].includes(biome)) {
     wall = [];
     const n = 90;
     for (let k = 0; k < n; k++) {
@@ -524,7 +846,7 @@ export function generateCity(opts) {
   // Великі парки: плями неправильної форми; вулиці їх оминають, головні дороги проходять крізь.
   const zones = [];
   const zoneR = (z, a) => z.r * (1 + 0.18 * Math.sin(3 * a + z.ph) + 0.1 * Math.sin(5 * a + z.ph2));
-  const nZones = o.type === 'old' ? 1 : 1 + Math.floor(size / 2);
+  const nZones = (o.type === 'old' ? 1 : 1 + Math.floor(size / 2)) + (biome === 'desert' ? 1 : 0) - (biome === 'moon' || biome === 'toxic' ? 1 : 0);
   for (let k = 0; zones.length < nZones && k < 80; k++) {
     const a = r2() * Math.PI * 2;
     const d = R * (0.25 + r2() * 0.55);
@@ -533,6 +855,7 @@ export function generateCity(opts) {
     const rad = (26 + size * 8) * (0.8 + r2() * 0.5) * (o.type === 'old' ? 0.75 : 1);
     if (x < rad || y < rad || x > W - rad || y > H - rad) continue;
     if (isWet(x, y) || densAt(x, y) < 0.3 || inPort(x, y, rad + 10) || inPlaza(x, y, rad + 20)) continue;
+    if (!buildOk(x, y) || (domes.length && !inDome(x, y, -rad * 1.3))) continue;
     if (zones.some((z) => Math.hypot(z.x - x, z.y - y) < z.r + rad + 40)) continue;
     if (wall && wall.some((q) => Math.hypot(q[0] - x, q[1] - y) < rad + 10)) continue;
     const z = { x, y, r: rad, ph: r2() * 6.28, ph2: r2() * 6.28 };
@@ -598,6 +921,21 @@ export function generateCity(opts) {
     }
     sd.auto = t;
   }
+  // Біом змінює автоматичні типи районів.
+  const BIOME_SWAP = {
+    moon: { forest: 'park', suburb: 'residential' },
+    mars: { forest: 'industry' },
+    desert: { forest: 'suburb', park: 'residential' },
+    toxic: { forest: 'industry', suburb: 'blocks' },
+    ocean: { forest: 'park', industry: 'residential' },
+    volcanic: { forest: 'industry' },
+  }[biome] || {};
+  for (const sd of seeds) {
+    let t = BIOME_SWAP[sd.auto] || sd.auto;
+    if (biome === 'jungle' && clearAt(sd.x, sd.y) < 0.05) t = 'forest';
+    if (biome === 'mars' && !inDome(sd.x, sd.y) && t !== 'industry') t = rD() < 0.6 ? 'industry' : 'suburb';
+    sd.auto = allowed(t) ? t : 'residential';
+  }
   for (const sd of seeds) sd.type = sd.auto;
   if (Array.isArray(o.districts)) {
     for (const ov of o.districts) {
@@ -645,7 +983,7 @@ export function generateCity(opts) {
   const STEP = 4;
   // Мости: не ближче за minBridge один від одного.
   const bridgeAt = [];
-  const minBridge = R * 0.3;
+  const minBridge = biome === 'ocean' ? 30 : R * 0.3;
   const bridgeNear = (x, y) => bridgeAt.some((q) => Math.hypot(q[0] - x, q[1] - y) < minBridge);
   // Паралельна дорога поруч (|cos| > 0.9) — нова дорога тут не потрібна.
   const parallelNear = (x, y, dx, dy, r, tags) => hash.near(x, y, r, (t, ex, ey) => tags(t) && Math.abs(ex * dx + ey * dy) > 0.9);
@@ -685,6 +1023,7 @@ export function generateCity(opts) {
         if (level === 0 && densAt(x, y) < 0.02 && !isWet(x, y)) break;
         if (inPort(x, y, 6) || inPlaza(x, y, level ? 2 : -plazaR * 0.4)) break;
         if (level === 1 && inZone(x, y, 3)) break;
+        if (!roadOk(x, y) || (level === 1 && windAt(x, y))) break;
         if (isWet(x, y)) {
           if (!wetRun && (level === 1 || bridgeNear(x, y))) break;
           if (!wetRun) wetFrom = [x, y];
@@ -723,6 +1062,7 @@ export function generateCity(opts) {
   const addSkeleton = (line) => {
     let cur = [];
     let wetFrom = null;
+    let wetLen = 0;
     const flush = () => {
       while (cur.length && isWet(cur[cur.length - 1][0], cur[cur.length - 1][1])) cur.pop();
       if (cur.length > 6) addRoad(cur, 2, 0);
@@ -731,8 +1071,16 @@ export function generateCity(opts) {
     for (const [x, y] of line) {
       const out = x < -10 || y < -10 || x > W + 10 || y > H + 10;
       const wet = !out && isWet(x, y);
-      if (out || inPort(x, y, 8) || inPlaza(x, y, -plazaR * 0.3) || (wet && isSea(x, y))) {
+      if (out || inPort(x, y, 8) || inPlaza(x, y, -plazaR * 0.3) || (wet && isSea(x, y)) || !roadOk(x, y)) {
         flush();
+        continue;
+      }
+      // Не починати дорогу у воді й не тягнути міст довше за ширину ріки.
+      if (biome === 'ocean' && wet && !cur.length) continue;
+      wetLen = wet ? wetLen + STEP : 0;
+      if (biome === 'ocean' && wet && wetLen > riverW * 1.8) {
+        flush();
+        wetFrom = null;
         continue;
       }
       if (wet && !wetFrom) {
@@ -815,6 +1163,7 @@ export function generateCity(opts) {
       const d = k === 0 ? plazaR + 6 : R * 0.3 * r();
       queue.push([plaza.x + Math.cos(a) * d, plaza.y + Math.sin(a) * d, k % 2]);
     }
+    for (const [hx, hy] of hubs) queue.push([hx + 3, hy + 3, 0], [hx - 3, hy - 3, 1]);
     for (const rd of roads) {
       for (let q = 0; q < rd.pts.length; q += Math.max(1, Math.round(sep / STEP))) queue.push([rd.pts[q][0], rd.pts[q][1], rd.fam === 0 ? 1 : 0]);
     }
@@ -846,6 +1195,13 @@ export function generateCity(opts) {
       }
     }
   };
+  // Океан: мости між сусідніми платформами.
+  for (const [pa, pb] of links) {
+    const pts = [];
+    const L = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+    for (let t = 0; t <= L; t += STEP) pts.push([pa.x + ((pb.x - pa.x) * t) / L, pa.y + ((pb.y - pa.y) * t) / L]);
+    addSkeleton(pts);
+  }
   runLevel(0, P.mainSep);
   runLevel(1, SS);
 
@@ -978,7 +1334,8 @@ export function generateCity(opts) {
     for (let i = 0; i < OW; i++) {
       const x = (i + 0.5) * OC;
       const y = (j + 0.5) * OC;
-      if (inPort(x, y, 6) || inPlaza(x, y) || inZone(x, y, 2)) occ[j * OW + i] = 1;
+      if (occ[j * OW + i]) continue;
+      if (inPort(x, y, 6) || inPlaza(x, y) || inZone(x, y, 2) || !buildOk(x, y) || windAt(x, y)) occ[j * OW + i] = 1;
     }
   }
 
@@ -1048,7 +1405,7 @@ export function generateCity(opts) {
   let rail = null;
   const railBridges = [];
   let station = null;
-  if (o.type === 'modern' && size >= 2) {
+  if (o.type === 'modern' && size >= 2 && !['moon', 'ocean', 'toxic'].includes(biome)) {
     for (let k = 0; k < 40 && !rail; k++) {
       const ang = r2() * Math.PI;
       const off = (0.22 + r2() * 0.25) * R * (r2() < 0.5 ? 1 : -1);
@@ -1316,7 +1673,7 @@ export function generateCity(opts) {
             const age = clamp(Math.hypot(mx - cx, my - cy) / (R * 1.1) + 0.25 * fbm(nD, mx * 0.01, my * 0.01, 2) + (r() - 0.5) * 0.25, 0, 0.999);
             const big = ind || r() < D.big || (rd.level === 0 && r() < 0.25);
             const tall = o.type === 'modern' && r() < D.tall;
-            for (const sp of shapeOf(bp, { tall, big, ind, old: o.type === 'old' }, r2)) buildings.push({ p: sp, age, big, tall });
+            for (const sp of shapeOf(bp, { tall, big, ind, old: o.type === 'old', court: desert }, r2)) buildings.push({ p: sp, age, big, tall });
           }
           q = q2;
           // Між панельними будинками — проміжок.
@@ -1353,9 +1710,11 @@ export function generateCity(opts) {
     const x = r2() * W;
     const y = r2() * H;
     const t = typeAt(x, y);
-    const chance = t === 'forest' ? 1 : t === 'park' ? 0.35 : t === 'suburb' ? 0.12 : t === 'blocks' ? 0.1 : 0;
+    const wild = biome === 'jungle' && clearAt(x, y) < 0.05;
+    const chance = wild || t === 'forest' ? 1 : t === 'park' ? 0.35 : t === 'suburb' ? 0.12 : t === 'blocks' ? 0.1 : 0;
     if (!chance || r2() > chance) continue;
-    if (isWet(x, y) || densAt(x, y) < (t === 'forest' || t === 'park' ? 0.03 : 0.2) || occ[Math.floor(y / OC) * OW + Math.floor(x / OC)]) continue;
+    if (isWet(x, y) || (!wild && densAt(x, y) < (t === 'forest' || t === 'park' ? 0.03 : 0.2)) || occ[Math.floor(y / OC) * OW + Math.floor(x / OC)]) continue;
+    if (domes.length && !inDome(x, y, -4)) continue;
     if (t === 'park' && fbm(nP, x * 0.03, y * 0.03 + 9, 2) < -0.1) continue;
     trees.push([x, y, (t === 'forest' ? 2.2 : 1.6) + r2() * 2]);
   }
@@ -1369,7 +1728,7 @@ export function generateCity(opts) {
       poly.push([z.x + Math.cos(a) * rr, z.y + Math.sin(a) * rr]);
     }
     let pond = null;
-    if (r2() < 0.6) {
+    if (r2() < (biome === 'desert' ? 2 : biome === 'volcanic' ? -1 : 0.6)) {
       const pa = r2() * Math.PI;
       const pr = z.r * (0.22 + r2() * 0.12);
       const po = [z.x + (r2() - 0.5) * z.r * 0.6, z.y + (r2() - 0.5) * z.r * 0.6];
@@ -1487,7 +1846,7 @@ export function generateCity(opts) {
   if (station) buildings.push({ p: station.hall, age: 0.35, big: true, tall: false });
 
   return {
-    W, H, type: o.type, layout, cx, cy, R, elev, wet, dens, river, riverCtrl, roads, bridges, buildings, parks, trees, wall, gates, ports, pads,
+    W, H, type: o.type, biome, domes, tunnels, hexes, windWalls, volcano, streetK: desert ? 0.75 : 1, layout, cx, cy, R, elev, wet, dens, river, riverCtrl, roads, bridges, buildings, parks, trees, wall, gates, ports, pads,
     plaza: { ...plaza, r: plazaR, poly: plazaPoly }, parkZones,
     districts: { seeds: seeds.map((sd) => ({ x: sd.x, y: sd.y, type: sd.type, auto: sd.auto })), grid: dGrid, green: greenMask, active }, rounds, rail, railBridges, station, piers, ferries,
   };
@@ -1525,6 +1884,16 @@ function shapeOf(bp, k, rnd) {
   };
   const x = rnd();
   if (lu < 9 || lv < 9) return [bp];
+  // Будинок із внутрішнім двориком: чотири крила навколо.
+  if (k.court && !k.tall && x < 0.55 && lu > 11 && lv > 11) {
+    const w = Math.max(0.28, 3.5 / Math.min(lu, lv));
+    return [
+      poly([[0, 0], [1, 0], [1, w], [0, w]]),
+      poly([[0, 1 - w], [1, 1 - w], [1, 1], [0, 1]]),
+      poly([[0, w], [w, w], [w, 1 - w], [0, 1 - w]]),
+      poly([[1 - w, w], [1, w], [1, 1 - w], [1 - w, 1 - w]]),
+    ];
+  }
   if (k.ind && x < 0.3 && lu > lv * 1.5) {
     // Резервуари: кола в ряд.
     const n = Math.max(2, Math.min(4, Math.floor(lu / lv)));
@@ -2053,6 +2422,21 @@ export function drawCity(ctx, c, pal, view = {}) {
     ctx.fill();
   }
 
+  // Соти токсичного світу: герметичні сектори (дороги проходять крізь шлюзи).
+  if (c.hexes?.length) {
+    ctx.beginPath();
+    for (const h of c.hexes) polyPath(ctx, h.poly);
+    if (pal.dome) {
+      ctx.fillStyle = pal.dome;
+      ctx.globalAlpha = 0.14;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.strokeStyle = pal.domeEdge || pal.wall || pal.accent;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  }
+
   // Дороги: вулиці, потім головні; мости — з бортами.
   const roadPass = (level, color, width, dash) => {
     if (!color) return;
@@ -2074,7 +2458,7 @@ export function drawCity(ctx, c, pal, view = {}) {
     roadPass(1, pal.casing, P.streetW + 1.6);
     roadPass(0, pal.casing, P.mainW + 2.2);
   }
-  roadPass(1, pal.street, P.streetW * num(pal.streetScale, 1));
+  roadPass(1, pal.street, P.streetW * num(pal.streetScale, 1) * (c.streetK || 1));
   if (c.bridges.length && pal.bank) {
     ctx.beginPath();
     for (const br of c.bridges) linePath(ctx, br.pts);
@@ -2181,6 +2565,36 @@ export function drawCity(ctx, c, pal, view = {}) {
     ctx.setLineDash([]);
   }
 
+  // Тунелі між куполами.
+  if (c.tunnels?.length) {
+    const tc = pal.tunnel || pal.main || pal.street;
+    ctx.beginPath();
+    for (const [a, b] of c.tunnels) {
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+    }
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = pal.casing || pal.wall || pal.land;
+    ctx.lineWidth = 12;
+    ctx.stroke();
+    ctx.strokeStyle = tc;
+    ctx.lineWidth = 7;
+    ctx.stroke();
+    ctx.lineCap = 'round';
+  }
+  // Кратер вулкана.
+  if (c.volcano && pal.water) {
+    const v = c.volcano;
+    ctx.save();
+    ctx.fillStyle = pal.waterDeep || pal.water;
+    ctx.shadowColor = pal.water;
+    ctx.shadowBlur = 30;
+    ctx.beginPath();
+    ctx.arc(v.x, v.y, v.r * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   // Будівлі.
   const ages = pal.ages ? pal.ages.split(/\s+/).filter(Boolean) : null;
   const edge = pal.buildingEdge;
@@ -2233,6 +2647,61 @@ export function drawCity(ctx, c, pal, view = {}) {
       ctx.lineWidth = 0.8;
       ctx.stroke();
     }
+  }
+
+  // Куполи: скло з відблиском.
+  if (c.domes?.length) {
+    const edgeC = pal.domeEdge || pal.accent;
+    for (const d of c.domes) {
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+      if (pal.dome) {
+        ctx.fillStyle = pal.dome;
+        ctx.globalAlpha = 0.14;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      ctx.strokeStyle = edgeC;
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r - 6, 0, Math.PI * 2);
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.6;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r * 0.82, Math.PI * 1.08, Math.PI * 1.42);
+      ctx.lineWidth = 4;
+      ctx.globalAlpha = 0.35;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  }
+  // Стіни від вітру (тундра): проїзди там, де їх перетинають магістралі.
+  if (c.windWalls?.length && pal.wall) {
+    const mains = [];
+    for (const rd of c.roads) if (rd.level === 0) for (const q of rd.pts) mains.push(q);
+    ctx.strokeStyle = pal.wall;
+    ctx.fillStyle = pal.wall;
+    ctx.lineWidth = 5;
+    const posts = [];
+    for (const line of c.windWalls) {
+      ctx.beginPath();
+      let pen = false;
+      line.forEach(([x, y], k) => {
+        const gap = mains.some((q) => Math.abs(q[0] - x) < 9 && Math.abs(q[1] - y) < 9);
+        if (gap) {
+          pen = false;
+          return;
+        }
+        if (pen) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+        pen = true;
+        if (k % 6 === 0) posts.push([x, y]);
+      });
+      ctx.stroke();
+    }
+    for (const [x, y] of posts) ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
   }
 
   if (c.ports.length) {

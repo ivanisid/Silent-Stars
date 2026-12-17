@@ -2227,9 +2227,11 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 
 /* Додаткові змінні стилів: --city-roofs — кольори дахів (випадково для кожної будівлі),
    --city-hatch — штрихування будівель, --city-water-lines — брижі на воді,
-   --city-grain — зернистість суші (0–1), --city-grid-label — підписи координатної сітки. */
+   --city-grain — зернистість суші (0–1), --city-grid-label — підписи координатної сітки,
+   --city-dome / --city-dome-edge — скло й обідок куполів і сот, --city-tunnel — тунелі між куполами. */
 :root {
   --city-roofs: none; --city-hatch: none; --city-water-lines: none; --city-grain: 0; --city-grid-label: none;
+  --city-dome: none; --city-dome-edge: none; --city-tunnel: none;
 }
 .ss-city-look-staff {
   --city-land: #e6dfc3; --city-water: #9fc3d6; --city-water-deep: #86b0c7; --city-relief: 0.25; --city-city-grid: none;
@@ -2287,6 +2289,7 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
   --city-roofs: #e8e1d6 #d8cfc2 #f2ede5 #c9bfb2; --city-building-edge: #6b3a26; --city-building-glow: none;
   --city-building: #e8e1d6; --city-building2: #d8cfc2; --city-tall: #f6f2ec;
   --city-accent: #36d1c4; --city-wall: #4a2416; --city-coast: #f0c9a8;
+  --city-dome: #ffe8d6; --city-dome-edge: #f6f2ec; --city-tunnel: #eab08a;
   --city-coast-width: 1.5; --city-glow: 0; --city-grid: none; --city-hud: none;
 }
 .ss-city-look-thermal {
@@ -2298,6 +2301,65 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
   --city-building-glow: none; --city-building: #ff9b2a; --city-building2: #f2542d; --city-tall: #ffe14a;
   --city-accent: #ffffe0; --city-wall: #e8577a; --city-coast: #4b1d8a;
   --city-coast-width: 1.5; --city-glow: 5; --city-grid: none; --city-hud: none;
+}
+
+.ss-city-look-lunar {
+  --city-land: #8d8d8f; --city-water: #2a3036; --city-water-deep: #1c2125; --city-relief: 1; --city-grain: 0.5;
+  --city-park: #6f8a6a; --city-tree: #4d6b48; --city-plaza: #b8b8bb; --city-port: #747478; --city-casing: #3d3d40;
+  --city-street: #c9c9cc; --city-street-scale: 1; --city-rail: #2e2e30; --city-bank: #2e2e30; --city-main: #e6e6e8; --city-main-scale: 1;
+  --city-building-edge: #555559; --city-building: #d4d4d8; --city-building2: #bcbcc2; --city-tall: #f0f0f2;
+  --city-accent: #ffb02e; --city-wall: #3d3d40; --city-coast: #c9c9cc; --city-coast-width: 1.5;
+  --city-dome: #9fd3ff; --city-dome-edge: #e8f4ff; --city-tunnel: #cfd3d8;
+  --city-city-grid: none; --city-main-dash: none; --city-ages: none; --city-building-glow: none; --city-glow: 0; --city-grid: none; --city-hud: none;
+}
+.ss-city-look-desert {
+  --city-land: #e3c48f; --city-water: #4f9fa8; --city-water-deep: #3d8790; --city-relief: 0.5; --city-grain: 0.55;
+  --city-park: #9bb36a; --city-tree: #5f8a3a; --city-plaza: #ecd5a8; --city-port: #d8b985; --city-casing: #b08d5a;
+  --city-street: #f2dfba; --city-street-scale: 1; --city-rail: #6e5233; --city-bank: #8c6a42; --city-main: #f7e8c8; --city-main-scale: 1;
+  --city-building-edge: #9c7646; --city-building: #d9b47e; --city-building2: #c9a06a; --city-tall: #b98d58;
+  --city-accent: #b8432c; --city-wall: #8c6a42; --city-coast: #8c6a42; --city-coast-width: 1.5;
+  --city-city-grid: none; --city-main-dash: none; --city-ages: none; --city-building-glow: none; --city-glow: 0; --city-grid: none; --city-hud: none;
+}
+.ss-city-look-ocean {
+  --city-land: #c9c3b4; --city-water: #1f5f86; --city-water-deep: #123f5c; --city-relief: 0; --city-grain: 0.15;
+  --city-park: #86a874; --city-tree: #557a4b; --city-plaza: #ddd8cc; --city-port: #b6b0a2; --city-casing: #6d7a85;
+  --city-street: #eeeae2; --city-street-scale: 1; --city-rail: #3b4652; --city-bank: #5d6b78; --city-main: #ffffff; --city-main-scale: 1;
+  --city-building-edge: none; --city-building: #8a97a3; --city-building2: #a2aeb8; --city-tall: #6a7885;
+  --city-accent: #ff8a3d; --city-wall: #3b4652; --city-coast: #e8f2f8; --city-coast-width: 2.5;
+  --city-city-grid: none; --city-main-dash: none; --city-ages: none; --city-building-glow: none; --city-glow: 0; --city-grid: none; --city-hud: none;
+}
+.ss-city-look-volcanic {
+  --city-land: #2b2522; --city-water: #ff5a1f; --city-water-deep: #ffd23f; --city-relief: 0.9; --city-grain: 0.5;
+  --city-park: #3a3a2a; --city-tree: #5b5a3c; --city-plaza: #4a403a; --city-port: #3a332f; --city-casing: #14110f;
+  --city-street: #6b5d55; --city-street-scale: 1; --city-rail: #9a8a80; --city-bank: #14110f; --city-main: #8c7a70; --city-main-scale: 1;
+  --city-building-edge: #1a1614; --city-building: #4f4540; --city-building2: #5e524c; --city-tall: #6e605a;
+  --city-accent: #ff8a2a; --city-wall: #9a8a80; --city-coast: #ffb347; --city-coast-width: 2;
+  --city-city-grid: none; --city-main-dash: none; --city-ages: none; --city-building-glow: none; --city-glow: 0; --city-grid: none; --city-hud: none;
+}
+.ss-city-look-jungle {
+  --city-land: #7a7448; --city-water: #3e6f6a; --city-water-deep: #2c5550; --city-relief: 0.6; --city-grain: 0.5;
+  --city-park: #4e7a34; --city-tree: #2c5a24; --city-plaza: #c9b98f; --city-port: #a89a78; --city-casing: #6b5a3c;
+  --city-street: #d8c9a0; --city-street-scale: 1; --city-rail: #3d3324; --city-bank: #6b5a3c; --city-main: #e8dcb8; --city-main-scale: 1;
+  --city-building-edge: #5c4e34; --city-building: #b8a888; --city-building2: #a8946e; --city-tall: #8a7a5c;
+  --city-accent: #e05a2a; --city-wall: #4a3d2a; --city-coast: #2c5550; --city-coast-width: 1.5;
+  --city-city-grid: none; --city-main-dash: none; --city-ages: none; --city-building-glow: none; --city-glow: 0; --city-grid: none; --city-hud: none;
+}
+.ss-city-look-canyon {
+  --city-land: #c98a5a; --city-water: #4f8f9a; --city-water-deep: #3a737d; --city-relief: 1; --city-grain: 0.5;
+  --city-park: #8a9a5a; --city-tree: #5c6e3a; --city-plaza: #e0b48a; --city-port: #c8946a; --city-casing: #8a5434;
+  --city-street: #ecc9a4; --city-street-scale: 1; --city-rail: #5a3420; --city-bank: #6e4026; --city-main: #f5dcbd; --city-main-scale: 1;
+  --city-building-edge: #8a5434; --city-building: #e2c3a0; --city-building2: #d4ae86; --city-tall: #c79a70;
+  --city-accent: #2f8f9a; --city-wall: #6e4026; --city-coast: #f0d6b8; --city-coast-width: 1.5;
+  --city-city-grid: none; --city-main-dash: none; --city-ages: none; --city-building-glow: none; --city-glow: 0; --city-grid: none; --city-hud: none;
+}
+.ss-city-look-toxic {
+  --city-land: #2e3326; --city-water: #9acd32; --city-water-deep: #6b8e23; --city-relief: 0.4; --city-grain: 0.45;
+  --city-park: #3f5a2a; --city-tree: #6b8f3a; --city-plaza: #4a5240; --city-port: #3a4033; --city-casing: #1a1d15;
+  --city-street: #8a9478; --city-street-scale: 1; --city-rail: #c9d4a8; --city-bank: #1a1d15; --city-main: #b8c49a; --city-main-scale: 1;
+  --city-building-edge: #1a1d15; --city-building: #9aa58a; --city-building2: #aab598; --city-tall: #c9d4b4;
+  --city-accent: #d7ff3d; --city-wall: #c9d4a8; --city-coast: #d7ff3d; --city-coast-width: 1.5;
+  --city-dome: #a8e6ff; --city-dome-edge: #c9d4a8;
+  --city-city-grid: none; --city-main-dash: none; --city-ages: none; --city-building-glow: none; --city-glow: 0; --city-grid: none; --city-hud: none;
 }
 
 /* Мапа сектора (ГМ-панель → ЗОРЯНІ МАПИ): палітра полотна. */
