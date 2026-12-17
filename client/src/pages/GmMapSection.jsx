@@ -331,7 +331,8 @@ export default function GmMapSection() {
   const terrRef = useRef(initial.terr);
   const [terrTick, setTerrTick] = useState(0);
   const [bioTick, setBioTick] = useState(0);
-  const [bioTool, setBioTool] = useState('off');
+  const [bioTool, setBioTool] = useState('off'); // off | brush | lasso | poly — малювання маски біомів
+  const [bioErase, setBioErase] = useState(false);
   const [bioBrush, setBioBrush] = useState('grass');
   const [zoneActive, setZoneActive] = useState(initial.state.zones[0]?.id ?? null);
   const [seedText, setSeedText] = useState(() => String(initial.state.seed));
@@ -470,7 +471,7 @@ export default function GmMapSection() {
   // ---------- малювання ----------
 
   const live = useRef({});
-  live.current = { biomes, styleOf, state, selected, tab, tool, erase, hTool, brush, active, zoneActive, bioTool, bioBrush, water, look, terrTick, bioTick, heightTick, meta };
+  live.current = { biomes, styleOf, state, selected, tab, tool, erase, hTool, brush, active, zoneActive, bioTool, bioErase, bioBrush, water, look, terrTick, bioTick, heightTick, meta };
 
   const compose = useCallback((ctx, exportMode = false) => {
     const L = live.current;
@@ -513,7 +514,7 @@ export default function GmMapSection() {
     }
     const h = hoverRef.current;
     const territory = L.tab === 'factions' || L.tab === 'zones';
-    const painting = (territory && L.tool === 'brush') || L.tab === 'relief' || (L.tab === 'biomes' && L.bioTool !== 'off');
+    const painting = (territory && L.tool === 'brush') || L.tab === 'relief' || (L.tab === 'biomes' && L.bioTool === 'brush');
     const mk = !exportMode && maskShown(L) ? maskCanvasRef.current : null;
     if (mk) {
       ctx.save();
@@ -523,7 +524,7 @@ export default function GmMapSection() {
     }
     if (!exportMode && h && painting) drawBrush(ctx, h.x, h.y, L.brush, L.look.select, L.tab === 'relief' ? L.hTool : null);
     const dr = draftRef.current;
-    if (!exportMode && territory && dr.pts.length) drawShapeDraft(ctx, dr.pts, dr.kind === 'poly' ? h : null, L.look.select, dr.kind === 'lasso');
+    if (!exportMode && (territory || L.tab === 'biomes') && dr.pts.length) drawShapeDraft(ctx, dr.pts, dr.kind === 'poly' ? h : null, L.look.select, dr.kind === 'lasso');
   }, []);
 
   const frame = useRef(0);
@@ -618,7 +619,8 @@ export default function GmMapSection() {
       }
       if (res.type === 'pick' && res.id) {
         setBioBrush(res.id);
-        setBioTool('brush');
+        setBioTool((t) => (t === 'off' ? 'brush' : t));
+        setBioErase(false);
       }
       const q = pending.current;
       const slot = ['full', 'stroke', 'pick'].find((k) => q[k]);
@@ -1013,10 +1015,20 @@ export default function GmMapSection() {
   };
 
   // Ласо / багатокутник → растр поточного шару.
+  // Значення для фігури (ласо, полігон) у поточній вкладці: маска біомів — 255 / 0 (СТЕРТИ),
+  // фракції й зони — номер активної або 0 (СТЕРТИ).
+  const shapeValue = () => {
+    if (tab === 'biomes') return bioErase ? 0 : 255;
+    return erase ? 0 : (tab === 'zones' ? zoneActive : active);
+  };
   const finishShape = (value) => {
     const pts = draftRef.current.pts;
     draftRef.current = { kind: null, pts: [] };
-    if (pts.length >= 3) {
+    if (pts.length >= 3 && live.current.tab === 'biomes') {
+      fillPolygon(maskRef.current.biomes, pts, value);
+      paintMaskImage();
+      updMaskHas('biomes');
+    } else if (pts.length >= 3) {
       hist.current.barrier = true;
       fillPolygon(terrRef.current[live.current.tab], pts, value);
       setTerrTick((n) => n + 1);
@@ -1110,6 +1122,7 @@ export default function GmMapSection() {
       box.y1 = Math.max(box.y1, j1 + 1);
     }
     paintMaskImage(box);
+    updMaskHas(key);
     redraw();
   };
   function resetMasks() {
@@ -1252,11 +1265,11 @@ export default function GmMapSection() {
       }
       return;
     }
-    if (tab === 'factions' || tab === 'zones') {
-      const cur = tab === 'zones' ? zoneActive : active;
-      const value = erase ? 0 : cur;
-      if (value == null || (value && !state[tab].some((f) => f.id === value))) return;
-      if (tool === 'poly') {
+    const shapes = (tab === 'factions' || tab === 'zones') ? tool : tab === 'biomes' && (bioTool === 'lasso' || bioTool === 'poly') ? bioTool : null;
+    if (shapes === 'lasso' || shapes === 'poly' || tab === 'factions' || tab === 'zones') {
+      const value = shapeValue();
+      if (tab !== 'biomes' && (value == null || (value && !state[tab].some((f) => f.id === value)))) return;
+      if (shapes === 'poly') {
         // Клік — нова вершина; клік біля першої вершини або подвійний клік замикає контур.
         const dr = draftRef.current;
         if (dr.kind !== 'poly') draftRef.current = { kind: 'poly', pts: [] };
@@ -1269,8 +1282,8 @@ export default function GmMapSection() {
         return;
       }
       e.currentTarget.setPointerCapture(e.pointerId);
-      hist.current.barrier = true;
-      if (tool === 'lasso') {
+      if (tab !== 'biomes') hist.current.barrier = true;
+      if (shapes === 'lasso') {
         draftRef.current = { kind: 'lasso', pts: [p] };
         dragRef.current = { kind: 'lasso', value };
         redraw();
@@ -1281,9 +1294,9 @@ export default function GmMapSection() {
       redraw();
     } else if (tab === 'relief' || (tab === 'biomes' && bioTool !== 'off')) {
       e.currentTarget.setPointerCapture(e.pointerId);
-      const erase = tab === 'relief' ? reliefMaskTool === 'erase' : bioTool === 'erase';
-      dragRef.current = { kind: 'mask', erase, x: p.x, y: p.y };
-      maskStroke(p.x, p.y, p.x, p.y, erase);
+      const wipe = tab === 'relief' ? reliefMaskTool === 'erase' : bioErase;
+      dragRef.current = { kind: 'mask', erase: wipe, x: p.x, y: p.y };
+      maskStroke(p.x, p.y, p.x, p.y, wipe);
     } else if (tab === 'labels') {
       // Без цього mousedown забирає фокус із поля НАЗВА, яке щойно отримало його.
       e.preventDefault();
@@ -1352,14 +1365,13 @@ export default function GmMapSection() {
     // Подвійний клік уже додав дві однакові вершини — прибрати дубль.
     const pts = dr.pts;
     while (pts.length > 1 && Math.hypot(pts[pts.length - 1].x - pts[pts.length - 2].x, pts[pts.length - 1].y - pts[pts.length - 2].y) < 3) pts.pop();
-    const cur = tab === 'zones' ? zoneActive : active;
-    finishShape(erase ? 0 : cur);
+    finishShape(shapeValue());
   };
 
   useEffect(() => {
     draftRef.current = { kind: null, pts: [] };
     redraw();
-  }, [tool, tab, erase, active, zoneActive, redraw]);
+  }, [tool, tab, erase, active, zoneActive, bioTool, bioErase, redraw]);
 
   const onLeave = () => {
     hoverRef.current = null;
@@ -1410,12 +1422,13 @@ export default function GmMapSection() {
         return;
       }
       if (e.code === 'KeyE') {
-        if (L.tab === 'biomes' && L.bioTool !== 'off') setBioTool((t) => (t === 'erase' ? 'brush' : 'erase'));
+        if (L.tab === 'biomes' && L.bioTool !== 'off') setBioErase((v) => !v);
         else if (L.tab === 'relief') setReliefMaskTool((t) => (t === 'erase' ? 'brush' : 'erase'));
         else if (L.tab === 'factions' || L.tab === 'zones') setErase((v) => !v);
         return;
       }
-      if ((e.code === 'Enter' || e.code === 'NumpadEnter') && maskShown(L)) {
+      const dr = draftRef.current;
+      if ((e.code === 'Enter' || e.code === 'NumpadEnter') && maskShown(L) && !(dr.kind === 'poly' && dr.pts.length)) {
         e.preventDefault();
         applyRef.current();
         return;
@@ -1425,10 +1438,7 @@ export default function GmMapSection() {
       const n = Number(m[1]) - 1;
       if (L.tab === 'biomes' && L.bioTool !== 'off') {
         const used = L.biomes.filter((b) => (L.state.shares[b.id] || 0) > 0 || L.state.paintIds.includes(b.id));
-        if (used[n]) {
-          setBioBrush(used[n].id);
-          setBioTool('brush');
-        }
+        if (used[n]) setBioBrush(used[n].id);
       } else if (L.tab === 'factions' || L.tab === 'zones') {
         const f = L.state[L.tab][n];
         if (f) {
@@ -1487,8 +1497,7 @@ export default function GmMapSection() {
         }
         if (e.key === 'Enter') {
           e.preventDefault();
-          const cur = tab === 'zones' ? zoneActive : active;
-          finishShape(erase ? 0 : cur);
+          finishShape(shapeValue());
           return;
         }
       }
@@ -1602,9 +1611,8 @@ export default function GmMapSection() {
               clearPaint={clearPaint}
               hasPaint={state.paintIds.length > 0}
               paintIds={state.paintIds}
-              hasMask={maskHas.biomes}
-              applyMask={applyMask}
-              clearMask={() => clearMask('biomes')}
+              bioErase={bioErase}
+              setBioErase={setBioErase}
             />
           )}
           {tab === 'relief' && (
@@ -1613,9 +1621,6 @@ export default function GmMapSection() {
               setTool={setHTool}
               maskTool={reliefMaskTool}
               setMaskTool={setReliefMaskTool}
-              hasMask={maskHas.relief}
-              applyMask={applyMask}
-              clearMask={() => clearMask('relief')}
               brush={brush}
               setBrush={setBrush}
               power={hPower}
@@ -1685,6 +1690,12 @@ export default function GmMapSection() {
           <div className="ss-mapgen-tools">
             <button type="button" className="btn-ghost" onClick={undo} disabled={!histInfo.u}>ВІДМІНИТИ</button>
             <button type="button" className="btn-ghost" onClick={redo} disabled={!histInfo.r}>ПОВТОРИТИ</button>
+            {interactive && (tab === 'relief' || tab === 'biomes') && (
+              <>
+                <button type="button" className="btn" disabled={!maskHas[maskTab]} onClick={applyMask}>ЗАСТОСУВАТИ</button>
+                <button type="button" className="btn-ghost" disabled={!maskHas[maskTab]} onClick={() => clearMask()}>СКИНУТИ МАСКУ</button>
+              </>
+            )}
             <div className="ss-seg sm">
               <button type="button" className={state.show.factions ? 'on' : ''} onClick={() => toggle('factions')}>ФРАКЦІЇ</button>
               <button type="button" className={state.show.zones ? 'on' : ''} onClick={() => toggle('zones')}>ЗОНИ</button>
