@@ -666,3 +666,50 @@ export function drawCoastDash(ctx, land, color, dist = 22) {
   strokeLines(ctx, isoLines(f, GW, GH, dist / sx), sx, sy, 0, 0, 4);
   ctx.restore();
 }
+
+// Заливка багатокутника (точки в пікселях мапи) у растр територій: рядок за рядком,
+// між парами перетинів зі сторонами.
+export function fillPolygon(terr, pts, value) {
+  if (pts.length < 3) return;
+  const xs = [];
+  for (let j = 0; j < TH; j++) {
+    const y = (j + 0.5) * TR;
+    xs.length = 0;
+    for (let k = 0; k < pts.length; k++) {
+      const a = pts[k];
+      const b = pts[(k + 1) % pts.length];
+      if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) xs.push(a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x));
+    }
+    xs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const i0 = Math.max(0, Math.ceil(xs[k] / TR - 0.5));
+      const i1 = Math.min(TW - 1, Math.floor(xs[k + 1] / TR - 0.5));
+      for (let i = i0; i <= i1; i++) terr[j * TW + i] = value;
+    }
+  }
+}
+
+// Контур, що малюється зараз (ласо або багатокутник), і лінія до курсора.
+export function drawShapeDraft(ctx, pts, hover, color, closed) {
+  if (!pts.length) return;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 6]);
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k].x, pts[k].y);
+  if (hover) ctx.lineTo(hover.x, hover.y);
+  if (closed) ctx.closePath();
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (!closed) {
+    for (const p of pts) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}

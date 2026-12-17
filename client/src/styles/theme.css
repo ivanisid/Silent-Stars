@@ -2072,6 +2072,8 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 .ss-mapgen-tabs { padding: 10px 14px; border-bottom: 1px solid var(--rule); }
 .ss-mapgen-tabs .ss-seg { display: flex; flex-wrap: wrap; row-gap: 6px; }
 .ss-mapgen-tabs .ss-seg button { flex: 1 1 auto; }
+.ss-mapgen-pad .ss-seg { display: flex; flex-wrap: wrap; row-gap: 6px; }
+.ss-mapgen-pad .ss-seg button { flex: 1 1 auto; }
 .ss-biome-ed, .ss-mapgen-pad { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; }
 .ss-biome-ed { margin: 2px 14px 8px; padding: 10px; background: var(--panel-inset); border: 1px solid var(--panel-border); }
 .ss-biome-ed .row, .ss-mapgen-pad .row { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 8px; align-items: center; }

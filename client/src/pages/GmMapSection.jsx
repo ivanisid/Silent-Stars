@@ -2,19 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { Msg, Panel, useConfirm } from '../components/kit.jsx';
 import { BIOMES, DEFAULT_SHARES } from '../mapgen/biomes.js';
-import { GEN_VERSION, H, W } from '../mapgen/generate.js';
+import { EDIT_H, EDIT_W, GEN_VERSION, H, W } from '../mapgen/generate.js';
 import {
-  FACTION_LOOK, ZONE_LOOK, clearFaction, decodeTerr, drawBrush, drawCoastDash, drawFactionNames, drawFactions, drawGrid, drawLabels, drawRivers, encodeTerr,
+  FACTION_LOOK, ZONE_LOOK, clearFaction, decodeTerr, drawBrush, drawCoastDash, drawShapeDraft, fillPolygon, drawFactionNames, drawFactions, drawGrid, drawLabels, drawRivers, encodeTerr,
   factionCenters, hitLabel, paintStroke,
 } from '../mapgen/layers.js';
 import { makeZip } from '../mapgen/zip.js';
-import { BiomesPanel, FactionsPanel, LabelsPanel, MapsBar, WATER_KEYS, WaterPanel } from './gmmap/panels.jsx';
+import { BiomesPanel, FactionsPanel, ReliefPanel, LabelsPanel, MapsBar, WATER_KEYS, WaterPanel } from './gmmap/panels.jsx';
 
 // ГМ-панель → МАПИ: генератор континентів і редактор шарів.
 // Рельєф, біоми й вода рахуються у воркері (mapgen/worker.js) → базовий растр + річки.
 // Поверх — шари ФРАКЦІЇ і ЗОНИ (території пензлем із власним виглядом: прозорість, візерунок
 // заливки, контур; назва в найглибшій точці території), ПОЗНАЧКИ (міста, точки, підписи), сітка.
 // Біоми можна перемішати (biomeSeed) і домалювати пензлем (растр bio + paintIds).
+// Території — пензель, ласо, полігон. РЕЛЬЄФ — пензель висот (растр height, кроки R/40);
+// state.gen — версія алгоритму висот (1 лишається для старих мап до ОНОВИТИ РЕЛЬЄФ).
 // ЕКСПОРТ ШАРІВ — ZIP: рельєф, прозорі PNG фракцій, зон і позначок, map.json.
 //
 // Мапа — це дані, а не картинка: seed і параметри генератора, кольори/візерунки біомів,
@@ -30,7 +32,7 @@ import { BiomesPanel, FactionsPanel, LabelsPanel, MapsBar, WATER_KEYS, WaterPane
 // Типові кольори — змінні --map-* з theme.css. Частки біомів завжди в сумі 100.
 
 const STORE = 'ss-mapgen';
-const EDIT_KEYS = ['seed', 'shape', 'look', 'shares', 'styles', 'custom', 'water', 'factions', 'zones', 'labels', 'biomeSeed', 'paintIds'];
+const EDIT_KEYS = ['seed', 'shape', 'gen', 'look', 'shares', 'styles', 'custom', 'water', 'factions', 'zones', 'labels', 'biomeSeed', 'paintIds'];
 const pickEdit = (s) => Object.fromEntries(EDIT_KEYS.map((k) => [k, s[k]]));
 const HISTORY_MAX = 100;
 const MERGE_MS = 700;
@@ -140,6 +142,7 @@ function blankState() {
   return {
     seed: Math.floor(Math.random() * 1e9),
     shape: 'continent',
+    gen: GEN_VERSION,
     look: 'standard',
     shares: { ...DEFAULT_SHARES },
     styles: {},
@@ -158,26 +161,50 @@ function blankState() {
 function fromData(d) {
   const base = blankState();
   if (!d || !Number.isFinite(d.seed)) return { state: base, terr: decodeRas(null) };
-  const state = { ...base, show: { ...base.show, ...d.show } };
+  // Мапи без версії збережені першим генератором висот.
+  const state = { ...base, gen: 1, show: { ...base.show, ...d.show } };
   for (const k of EDIT_KEYS) if (d[k] != null) state[k] = d[k];
   return { state, terr: decodeRas(d) };
 }
 
 // Растри шарів 400×300: території фракцій, зон і біоми, намальовані вручну.
-function decodeRas(d) {
-  return { factions: decodeTerr(d?.terr), zones: decodeTerr(d?.zterr), bio: decodeTerr(d?.bio) };
+// Ручні зміни висот: Float32 EDIT_W×EDIT_H у кроках R/40; у даних — Int8 у base64.
+function decodeHeight(b64) {
+  const out = new Float32Array(EDIT_W * EDIT_H);
+  if (typeof b64 !== 'string' || !b64) return out;
+  try {
+    const bin = atob(b64);
+    for (let i = 0; i < out.length && i < bin.length; i++) out[i] = (bin.charCodeAt(i) << 24) >> 24;
+  } catch {
+    /* пошкоджені дані — без змін висот */
+  }
+  return out;
 }
-const cloneRas = (r) => ({ factions: r.factions.slice(), zones: r.zones.slice(), bio: r.bio.slice() });
+function encodeHeight(h) {
+  let any = false;
+  let bin = '';
+  for (let i = 0; i < h.length; i++) {
+    const v = Math.max(-127, Math.min(127, Math.round(h[i])));
+    if (v) any = true;
+    bin += String.fromCharCode(v & 255);
+  }
+  return any ? btoa(bin) : null;
+}
+
+function decodeRas(d) {
+  return { factions: decodeTerr(d?.terr), zones: decodeTerr(d?.zterr), bio: decodeTerr(d?.bio), height: decodeHeight(d?.hgt) };
+}
+const cloneRas = (r) => ({ factions: r.factions.slice(), zones: r.zones.slice(), bio: r.bio.slice(), height: r.height.slice() });
 
 function toData(state, ras) {
   return {
     v: 2,
-    gen: GEN_VERSION,
     ...pickEdit(state),
     show: state.show,
     terr: encodeTerr(ras.factions),
     zterr: encodeTerr(ras.zones),
     bio: encodeTerr(ras.bio),
+    hgt: encodeHeight(ras.height),
   };
 }
 
@@ -230,6 +257,10 @@ export default function GmMapSection() {
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState('biomes');
   const [tool, setTool] = useState('brush');
+  const [erase, setErase] = useState(false);
+  const [hTool, setHTool] = useState('raise');
+  const [hPower, setHPower] = useState(5);
+  const [heightTick, setHeightTick] = useState(0);
   const [brush, setBrush] = useState(40);
   const [active, setActive] = useState(initial.state.factions[0]?.id ?? null);
   const [kind, setKind] = useState('city');
@@ -259,6 +290,8 @@ export default function GmMapSection() {
   const savingRef = useRef(false);
   const hist = useRef({ past: [], future: [], last: null, lastAt: 0, barrier: false, restoring: false });
   const bioPaintingRef = useRef(false);
+  const gridRef = useRef(null);
+  const draftRef = useRef({ pts: [], kind: null });
 
   // ---------- біоми й вода ----------
 
@@ -345,7 +378,7 @@ export default function GmMapSection() {
   // ---------- малювання ----------
 
   const live = useRef({});
-  live.current = { state, selected, tab, tool, brush, active, zoneActive, bioTool, bioBrush, water, look, terrTick, bioTick, meta };
+  live.current = { state, selected, tab, tool, erase, brush, active, zoneActive, bioTool, bioBrush, water, look, terrTick, bioTick, heightTick, meta };
 
   const compose = useCallback((ctx, exportMode = false) => {
     const L = live.current;
@@ -376,8 +409,11 @@ export default function GmMapSection() {
       boxesRef.current = [];
     }
     const h = hoverRef.current;
-    const painting = L.tab === 'factions' || L.tab === 'zones' || (L.tab === 'biomes' && L.bioTool !== 'off');
+    const territory = L.tab === 'factions' || L.tab === 'zones';
+    const painting = (territory && L.tool === 'brush') || L.tab === 'relief' || (L.tab === 'biomes' && L.bioTool !== 'off');
     if (!exportMode && h && painting) drawBrush(ctx, h.x, h.y, L.brush, L.look.select);
+    const dr = draftRef.current;
+    if (!exportMode && territory && dr.pts.length) drawShapeDraft(ctx, dr.pts, dr.kind === 'poly' ? h : null, L.look.select, dr.kind === 'lasso');
   }, []);
 
   const frame = useRef(0);
@@ -434,6 +470,7 @@ export default function GmMapSection() {
         drawCoastDash(bctx, { data: res.land, GW: res.GW, GH: res.GH }, live.current.look.coastDash);
         baseRef.current = base;
         landRef.current = { data: res.land, GW: res.GW, GH: res.GH };
+        gridRef.current = res.grid;
         redraw();
       }
       if (pending.current) {
@@ -452,7 +489,7 @@ export default function GmMapSection() {
     };
   }, [post, redraw]);
 
-  const genKey = JSON.stringify([state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water, state.biomeSeed, state.paintIds, bioTick]);
+  const genKey = JSON.stringify([state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water, state.biomeSeed, state.paintIds, bioTick, state.gen, heightTick]);
   useEffect(() => {
     const t = setTimeout(() => {
       const pal = {
@@ -476,7 +513,10 @@ export default function GmMapSection() {
       });
       reqId.current += 1;
       const paint = { raster: terrRef.current.bio.slice(), ids: state.paintIds };
-      post({ id: reqId.current, seed: state.seed, shape: state.shape, shares: state.shares, pal, defs, biomeSeed: state.biomeSeed, paint });
+      post({
+        id: reqId.current, seed: state.seed, shape: state.shape, gen: state.gen, edits: terrRef.current.height.slice(), hkey: heightTick,
+        shares: state.shares, pal, defs, biomeSeed: state.biomeSeed, paint,
+      });
     }, bioPaintingRef.current ? 0 : 250);
     return () => clearTimeout(t);
   }, [genKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -497,12 +537,12 @@ export default function GmMapSection() {
 
   // ---------- історія змін ----------
 
-  const snap = () => ({ state: pickEdit(live.current.state), terr: cloneRas(terrRef.current), tick: `${live.current.terrTick}:${live.current.bioTick}` });
+  const snap = () => ({ state: pickEdit(live.current.state), terr: cloneRas(terrRef.current), tick: `${live.current.terrTick}:${live.current.bioTick}:${live.current.heightTick}` });
   const same = (a, b) => a.tick === b.tick && EDIT_KEYS.every((k) => a.state[k] === b.state[k]);
 
   const editDeps = [
     state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water,
-    state.factions, state.zones, state.labels, state.biomeSeed, state.paintIds, terrTick, bioTick,
+    state.factions, state.zones, state.labels, state.biomeSeed, state.paintIds, state.gen, terrTick, bioTick, heightTick,
   ];
   useEffect(() => {
     const h = hist.current;
@@ -534,6 +574,7 @@ export default function GmMapSection() {
     terrRef.current = cloneRas(s.terr);
     setTerrTick((n) => n + 1);
     setBioTick((n) => n + 1);
+    setHeightTick((n) => n + 1);
     setSeedText(String(s.state.seed));
     setSelected((id) => (s.state.labels.some((l) => l.id === id) ? id : null));
     setHistInfo({ u: h.past.length, r: h.future.length });
@@ -569,7 +610,7 @@ export default function GmMapSection() {
       }
     }, 300);
     return () => clearTimeout(t);
-  }, [state, terrTick, meta]);
+  }, [state, terrTick, bioTick, heightTick, meta]);
 
   useEffect(() => {
     if (skipDirty.current) {
@@ -635,6 +676,7 @@ export default function GmMapSection() {
     setMeta(m);
     setTerrTick((n) => n + 1);
     setBioTick((n) => n + 1);
+    setHeightTick((n) => n + 1);
     setZoneActive(st.zones[0]?.id ?? null);
     setSeedText(String(st.seed));
     setSelected(null);
@@ -719,7 +761,7 @@ export default function GmMapSection() {
       const color = look.factions[(list.length + shift) % 8];
       setState((s) => ({ ...s, [key]: [...s[key], { id, name: '', color }] }));
       setCurrent(id);
-      setTool('brush');
+      setErase(false);
     },
     update: (id, patch) => setState((s) => ({ ...s, [key]: s[key].map((f) => (f.id === id ? { ...f, ...patch } : f)) })),
     setLook: (id, patch) => setState((s) => ({ ...s, [key]: s[key].map((f) => (f.id === id ? { ...f, look: { ...f.look, ...patch } } : f)) })),
@@ -792,18 +834,116 @@ export default function GmMapSection() {
     return { x: ((e.clientX - r.left) * W) / r.width, y: ((e.clientY - r.top) * H) / r.height };
   };
 
+  // Ласо / багатокутник → растр поточного шару.
+  const finishShape = (value) => {
+    const pts = draftRef.current.pts;
+    draftRef.current = { kind: null, pts: [] };
+    if (pts.length >= 3) {
+      hist.current.barrier = true;
+      fillPolygon(terrRef.current[live.current.tab], pts, value);
+      setTerrTick((n) => n + 1);
+    }
+    redraw();
+  };
+
+  // ---------- висоти пензлем ----------
+
+  // Поточна висота (частки R від рівня моря) з растра воркера плюс зміни від початку мазка.
+  const heightAt = (p, d) => {
+    const g = gridRef.current;
+    if (!g) return 0;
+    const i = Math.min(EDIT_W - 1, Math.max(0, Math.floor((p.x / W) * EDIT_W)));
+    const j = Math.min(EDIT_H - 1, Math.max(0, Math.floor((p.y / H) * EDIT_H)));
+    const c = j * EDIT_W + i;
+    const h = terrRef.current.height;
+    return g[c] + (d ? (h[c] - d.start[c]) / 40 : 0);
+  };
+  const heightDab = (p, d) => {
+    const h = terrRef.current.height;
+    const g = gridRef.current;
+    const cw = W / EDIT_W;
+    const rad = brush / cw;
+    const ci = p.x / cw - 0.5;
+    const cj = p.y / cw - 0.5;
+    const rate = hPower / 10;
+    const now = (c) => (g ? g[c] + (h[c] - d.start[c]) / 40 : 0);
+    const upd = [];
+    for (let j = Math.max(0, Math.floor(cj - rad)); j <= Math.min(EDIT_H - 1, Math.ceil(cj + rad)); j++) {
+      for (let i = Math.max(0, Math.floor(ci - rad)); i <= Math.min(EDIT_W - 1, Math.ceil(ci + rad)); i++) {
+        const q = Math.hypot(i - ci, j - cj) / rad;
+        if (q >= 1) continue;
+        const w = (1 - q * q) ** 2;
+        const c = j * EDIT_W + i;
+        let dv = 0;
+        if (hTool === 'raise') dv = 4 * rate * w;
+        else if (hTool === 'lower') dv = -4 * rate * w;
+        else if (hTool === 'flatten') dv = (d.target - now(c)) * 40 * 0.25 * rate * w;
+        else {
+          let sum = 0;
+          let cnt = 0;
+          for (let dj = -2; dj <= 2; dj++) {
+            for (let di = -2; di <= 2; di++) {
+              const ii = i + di;
+              const jj = j + dj;
+              if (ii < 0 || jj < 0 || ii >= EDIT_W || jj >= EDIT_H) continue;
+              sum += now(jj * EDIT_W + ii);
+              cnt++;
+            }
+          }
+          dv = (sum / cnt - now(c)) * 40 * 0.3 * rate * w;
+        }
+        upd.push(c, dv);
+      }
+    }
+    for (let k = 0; k < upd.length; k += 2) h[upd[k]] = Math.max(-127, Math.min(127, h[upd[k]] + upd[k + 1]));
+  };
+  const clearHeights = () => {
+    hist.current.barrier = true;
+    terrRef.current.height.fill(0);
+    setHeightTick((n) => n + 1);
+  };
+  const upgradeRelief = () => {
+    hist.current.barrier = true;
+    setState((s) => ({ ...s, gen: GEN_VERSION }));
+  };
+
   const onDown = (e) => {
     if (e.button !== 0) return;
     const p = toMap(e);
     if (tab === 'factions' || tab === 'zones') {
       const cur = tab === 'zones' ? zoneActive : active;
-      const value = tool === 'erase' ? 0 : cur;
+      const value = erase ? 0 : cur;
       if (value == null || (value && !state[tab].some((f) => f.id === value))) return;
+      if (tool === 'poly') {
+        // Клік — нова вершина; клік біля першої вершини або подвійний клік замикає контур.
+        const dr = draftRef.current;
+        if (dr.kind !== 'poly') draftRef.current = { kind: 'poly', pts: [] };
+        const pts = draftRef.current.pts;
+        const r = canvasRef.current.getBoundingClientRect();
+        const near = (14 * W) / r.width;
+        if (pts.length >= 3 && Math.hypot(p.x - pts[0].x, p.y - pts[0].y) < near) finishShape(value);
+        else pts.push(p);
+        redraw();
+        return;
+      }
       e.currentTarget.setPointerCapture(e.pointerId);
       hist.current.barrier = true;
+      if (tool === 'lasso') {
+        draftRef.current = { kind: 'lasso', pts: [p] };
+        dragRef.current = { kind: 'lasso', value };
+        redraw();
+        return;
+      }
       dragRef.current = { kind: 'paint', layer: tab, value, x: p.x, y: p.y };
       paintStroke(terrRef.current[tab], p.x, p.y, p.x, p.y, brush, value);
       redraw();
+    } else if (tab === 'relief') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      hist.current.barrier = true;
+      bioPaintingRef.current = true;
+      dragRef.current = { kind: 'height', start: terrRef.current.height.slice(), target: heightAt(p), x: p.x, y: p.y };
+      heightDab(p, dragRef.current);
+      setHeightTick((n) => n + 1);
     } else if (tab === 'biomes' && bioTool !== 'off') {
       const value = bioTool === 'erase' ? 0 : paintValue(bioBrush);
       if (value == null) return;
@@ -835,9 +975,24 @@ export default function GmMapSection() {
   const onMove = (e) => {
     const p = toMap(e);
     const d = dragRef.current;
-    if (tab === 'factions' || tab === 'zones' || (tab === 'biomes' && bioTool !== 'off')) {
+    if (tab === 'factions' || tab === 'zones' || tab === 'relief' || (tab === 'biomes' && bioTool !== 'off')) {
       hoverRef.current = p;
-      if (d?.kind === 'paint') {
+      if (d?.kind === 'lasso') {
+        const pts = draftRef.current.pts;
+        const last = pts[pts.length - 1];
+        if (Math.hypot(p.x - last.x, p.y - last.y) > 4) pts.push(p);
+      } else if (d?.kind === 'height') {
+        // Мазки через чверть радіуса, щоб сила не залежала від швидкості руху.
+        const step = Math.max(4, brush / 4);
+        const dist = Math.hypot(p.x - d.x, p.y - d.y);
+        if (dist >= step) {
+          const n = Math.floor(dist / step);
+          for (let k = 1; k <= n; k++) heightDab({ x: d.x + ((p.x - d.x) * k) / n, y: d.y + ((p.y - d.y) * k) / n }, d);
+          d.x = p.x;
+          d.y = p.y;
+          setHeightTick((t) => t + 1);
+        }
+      } else if (d?.kind === 'paint') {
         paintStroke(terrRef.current[d.layer], d.x, d.y, p.x, p.y, brush, d.value);
         d.x = p.x;
         d.y = p.y;
@@ -855,9 +1010,25 @@ export default function GmMapSection() {
 
   const onUp = () => {
     if (dragRef.current?.kind === 'paint') setTerrTick((n) => n + 1);
+    if (dragRef.current?.kind === 'lasso') finishShape(dragRef.current.value);
     bioPaintingRef.current = false;
     dragRef.current = null;
   };
+
+  const onDouble = () => {
+    const dr = draftRef.current;
+    if (dr.kind !== 'poly') return;
+    // Подвійний клік уже додав дві однакові вершини — прибрати дубль.
+    const pts = dr.pts;
+    while (pts.length > 1 && Math.hypot(pts[pts.length - 1].x - pts[pts.length - 2].x, pts[pts.length - 1].y - pts[pts.length - 2].y) < 3) pts.pop();
+    const cur = tab === 'zones' ? zoneActive : active;
+    finishShape(erase ? 0 : cur);
+  };
+
+  useEffect(() => {
+    draftRef.current = { kind: null, pts: [] };
+    redraw();
+  }, [tool, tab, erase, active, zoneActive, redraw]);
 
   const onLeave = () => {
     hoverRef.current = null;
@@ -881,6 +1052,26 @@ export default function GmMapSection() {
         undoRef.current.redo();
         return;
       }
+      const dr = draftRef.current;
+      if (dr.kind === 'poly' && dr.pts.length) {
+        if (e.key === 'Escape') {
+          draftRef.current = { kind: null, pts: [] };
+          redraw();
+          return;
+        }
+        if (e.key === 'Backspace') {
+          e.preventDefault();
+          dr.pts.pop();
+          redraw();
+          return;
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const cur = tab === 'zones' ? zoneActive : active;
+          finishShape(erase ? 0 : cur);
+          return;
+        }
+      }
       if (tab === 'labels' && selected && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
         labelApi.remove(selected);
@@ -888,7 +1079,7 @@ export default function GmMapSection() {
     };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
-  }, [tab, selected, labelApi]);
+  }, [tab, selected, labelApi, erase, active, zoneActive]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- експорт ----------
 
@@ -930,12 +1121,13 @@ export default function GmMapSection() {
   const waterChanged = Object.keys(state.water).length > 0;
   const tabs = [
     { id: 'biomes', label: 'БІОМИ' },
+    { id: 'relief', label: 'РЕЛЬЄФ' },
     { id: 'water', label: 'ВОДА' },
     { id: 'factions', label: 'ФРАКЦІЇ' },
     { id: 'zones', label: 'ЗОНИ' },
     { id: 'labels', label: 'ПОЗНАЧКИ' },
   ];
-  const interactive = tab === 'factions' || tab === 'zones' || tab === 'labels' || (tab === 'biomes' && bioTool !== 'off');
+  const interactive = tab === 'factions' || tab === 'zones' || tab === 'labels' || tab === 'relief' || (tab === 'biomes' && bioTool !== 'off');
 
   return (
     <div className="ss-mapgen-wrap">
@@ -990,6 +1182,20 @@ export default function GmMapSection() {
               hasPaint={state.paintIds.length > 0}
             />
           )}
+          {tab === 'relief' && (
+            <ReliefPanel
+              tool={hTool}
+              setTool={setHTool}
+              brush={brush}
+              setBrush={setBrush}
+              power={hPower}
+              setPower={setHPower}
+              hasEdits={terrRef.current.height.some((v) => v !== 0)}
+              clear={clearHeights}
+              oldRelief={state.gen < GEN_VERSION}
+              upgrade={upgradeRelief}
+            />
+          )}
           {tab === 'water' && (
             <WaterPanel
               water={water}
@@ -1005,6 +1211,8 @@ export default function GmMapSection() {
               setActive={setActive}
               tool={tool}
               setTool={setTool}
+              erase={erase}
+              setErase={setErase}
               brush={brush}
               setBrush={setBrush}
               api={factionApi}
@@ -1019,6 +1227,8 @@ export default function GmMapSection() {
               setActive={setZoneActive}
               tool={tool}
               setTool={setTool}
+              erase={erase}
+              setErase={setErase}
               brush={brush}
               setBrush={setBrush}
               api={zoneApi}
@@ -1053,6 +1263,7 @@ export default function GmMapSection() {
               onPointerUp={onUp}
               onPointerCancel={onUp}
               onPointerLeave={onLeave}
+              onDoubleClick={onDouble}
             />
           </div>
         </Panel>

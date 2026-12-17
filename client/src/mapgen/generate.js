@@ -14,7 +14,7 @@ import { fbm, rng, simplex } from './noise.js';
 // Версія генератора, з якою збережено мапу (data.gen). Якщо алгоритм рельєфу зміниться,
 // старі мапи з тим самим seed виглядатимуть інакше — тоді версію треба підняти й зберегти
 // старий алгоритм для мап із попередньою версією.
-export const GEN_VERSION = 1;
+export const GEN_VERSION = 2;
 
 export const W = 1600;
 export const H = 1200;
@@ -141,7 +141,8 @@ function blobShape(list, u, v) {
   return m;
 }
 
-export function terrain(seed, shapeId = 'continent') {
+// Поле висот до гідрології: форма суші, рівень моря, найбільший материк / острови.
+export function baseField(seed, shapeId = 'continent') {
   const cfg = SHAPE_CFG[shapeId] || SHAPE_CFG.continent;
   const cores = shapeId === 'multi' || shapeId === 'archipelago' ? blobs(seed, shapeId) : null;
   const r = rng(seed);
@@ -218,6 +219,143 @@ export function terrain(seed, shapeId = 'continent') {
     if (e[i] < minE) minE = e[i];
   }
   const R = maxE - sea;
+  return { seed, shape: shapeId, e, sea, R, minE };
+}
+
+// Рельєф і гідрологія. opts.version — версія алгоритму висот (1 — перша, лишається для
+// збережених мап), opts.edits — ручні зміни висот, opts.base — готовий baseField,
+// opts.shaped — готові висоти версії (shapedHeights), щоб не рахувати їх на кожен мазок.
+export function terrain(seed, shapeId = 'continent', opts = {}) {
+  const b = opts.base || baseField(seed, shapeId);
+  let e = opts.shaped || b.e;
+  if (!opts.shaped && (opts.version || 1) >= 2) e = reshapeHeights(seed, e, b.sea, b.R);
+  if (opts.edits) e = applyEdits(e, opts.edits, b.R);
+  return hydrology(seed, shapeId, e, b.sea, b.R);
+}
+
+// Висоти версії 2: берег і суша лишаються ті самі, але висоти всередині вже не спадають
+// від центру до берега. Гірські пасма лягають за власним шумом будь-де (і біля моря),
+// рівнини піднімаються від берега на невелику відстань, пагорби — дрібним шумом.
+function reshapeHeights(seed, e0, sea, R) {
+  const r = rng((seed ^ 0x51ed270b) >>> 0);
+  const nRange = simplex(r);
+  const nMask = simplex(r);
+  const nHill = simplex(r);
+  const nPlate = simplex(r);
+  const nWarp = simplex(r);
+  // Відстань до води (у клітинках грубої сітки).
+  const d = new Float32Array(N);
+  for (let i = 0; i < N; i++) d[i] = e0[i] > sea ? 1e9 : 0;
+  for (let y = 0; y < GH; y++) {
+    for (let x = 0; x < GW; x++) {
+      const i = y * GW + x;
+      let v = d[i];
+      if (x > 0) v = Math.min(v, d[i - 1] + 1);
+      if (y > 0) {
+        v = Math.min(v, d[i - GW] + 1);
+        if (x > 0) v = Math.min(v, d[i - GW - 1] + 1.4142);
+        if (x < GW - 1) v = Math.min(v, d[i - GW + 1] + 1.4142);
+      }
+      d[i] = v;
+    }
+  }
+  for (let y = GH - 1; y >= 0; y--) {
+    for (let x = GW - 1; x >= 0; x--) {
+      const i = y * GW + x;
+      let v = d[i];
+      if (x < GW - 1) v = Math.min(v, d[i + 1] + 1);
+      if (y < GH - 1) {
+        v = Math.min(v, d[i + GW] + 1);
+        if (x < GW - 1) v = Math.min(v, d[i + GW + 1] + 1.4142);
+        if (x > 0) v = Math.min(v, d[i + GW - 1] + 1.4142);
+      }
+      d[i] = v;
+    }
+  }
+  const e = new Float32Array(N);
+  const sc = 1 / GH;
+  for (let y = 0; y < GH; y++) {
+    for (let x = 0; x < GW; x++) {
+      const i = y * GW + x;
+      if (e0[i] <= sea) {
+        e[i] = e0[i];
+        continue;
+      }
+      const u = x * sc;
+      const v = y * sc;
+      const uu = u + 0.15 * fbm(nWarp, u * 2 + 1.7, v * 2 + 4.1, 3);
+      const vv = v + 0.15 * fbm(nWarp, u * 2 + 8.3, v * 2 + 0.6, 3);
+      const dn = 1 - Math.exp(-d[i] / 26);
+      const h0 = (e0[i] - sea) / R;
+      const ridgeRaw = clamp01(1 - Math.abs(fbm(nRange, uu * 2, vv * 2, 5) * 1.4));
+      const ridge = ridgeRaw ** 2.5;
+      const mask = smooth(-0.05, 0.5, fbm(nMask, uu * 1.3 + 5.2, vv * 1.3 + 9.1, 3));
+      const hills = fbm(nHill, uu * 6, vv * 6, 4) * 0.5 + 0.5;
+      const plate = smooth(-0.3, 0.5, fbm(nPlate, uu * 1.6 + 2.2, vv * 1.6 + 7.4, 3));
+      const h = 0.03 + 0.12 * dn + 0.1 * h0 + 0.14 * hills * dn + 0.22 * plate * dn
+        + mask * smooth(0, 0.3, dn) * (0.72 * ridge + 0.18 * ridgeRaw);
+      e[i] = sea + R * Math.max(0.004, h);
+    }
+  }
+  return e;
+}
+
+// Ручні зміни висот: растр Int8 EDIT_W×EDIT_H, крок — R/40, між клітинками — білінійно.
+export const EDIT_W = 200;
+export const EDIT_H = 150;
+export const EDIT_STEP = 40;
+function applyEdits(e0, edits, R) {
+  let any = false;
+  for (let i = 0; i < edits.length && !any; i++) if (edits[i]) any = true;
+  if (!any) return e0;
+  const e = Float32Array.from(e0);
+  const kx = EDIT_W / GW;
+  const ky = EDIT_H / GH;
+  for (let y = 0; y < GH; y++) {
+    let gy = (y + 0.5) * ky - 0.5;
+    if (gy < 0) gy = 0;
+    if (gy > EDIT_H - 1.001) gy = EDIT_H - 1.001;
+    const y0 = gy | 0;
+    const fy = gy - y0;
+    for (let x = 0; x < GW; x++) {
+      let gx = (x + 0.5) * kx - 0.5;
+      if (gx < 0) gx = 0;
+      if (gx > EDIT_W - 1.001) gx = EDIT_W - 1.001;
+      const x0 = gx | 0;
+      const fx = gx - x0;
+      const a = y0 * EDIT_W + x0;
+      const v = edits[a] * (1 - fx) * (1 - fy) + edits[a + 1] * fx * (1 - fy)
+        + edits[a + EDIT_W] * (1 - fx) * fy + edits[a + EDIT_W + 1] * fx * fy;
+      if (v) e[y * GW + x] += (v * R) / EDIT_STEP;
+    }
+  }
+  return e;
+}
+
+// Висоти для редактора (EDIT_W×EDIT_H, у частках R від рівня моря): щоб ВИРІВНЯТИ й
+// ЗГЛАДИТИ знали поточний рельєф.
+export function heightGrid(T) {
+  const out = new Float32Array(EDIT_W * EDIT_H);
+  const kx = GW / EDIT_W;
+  const ky = GH / EDIT_H;
+  for (let j = 0; j < EDIT_H; j++) {
+    for (let i = 0; i < EDIT_W; i++) {
+      const x = Math.min(GW - 1, Math.floor((i + 0.5) * kx));
+      const y = Math.min(GH - 1, Math.floor((j + 0.5) * ky));
+      out[j * EDIT_W + i] = (T.e[y * GW + x] - T.sea) / T.R;
+    }
+  }
+  return out;
+}
+
+export function shapedHeights(seed, b, version) {
+  return version >= 2 ? reshapeHeights(seed, b.e, b.sea, b.R) : b.e;
+}
+
+function hydrology(seed, shapeId, e, sea, R) {
+  const queue = new Int32Array(N);
+  let minE = sea;
+  for (let i = 0; i < N; i++) if (e[i] < minE) minE = e[i];
 
   // Океан — вода, з'єднана з краєм мапи.
   const ocean = new Uint8Array(N);
