@@ -2144,6 +2144,32 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
   --map-font-serif: 'Share Tech Mono', monospace; --map-label-upper: 1;
 }
 
+/* Мапа міста (ГМ-панель → МІСТА): ПЛАН — типова палітра, інші стилі — класи .ss-city-look-<id>. */
+:root, .ss-city-look-plan {
+  --city-road: #f3f2ee; --city-ground: #e4e2db; --city-block: #c9c7c1; --city-building: #4a4a4c; --city-building2: #6c6b69;
+  --city-landmark: #e0475b; --city-edge: #3a3a3c; --city-plaza: #ef8a96; --city-park: #b9c6a6; --city-tree: #7f9a6c;
+  --city-water: #a9bfcb; --city-bank: #6f8996; --city-wall: #2f2f31; --city-field: #e9e6dc; --city-field-line: #cfc9b9;
+  --city-port: #d8d6cf; --city-accent: #e0475b;
+}
+.ss-city-look-analytic {
+  --city-road: #1b1b1e; --city-ground: #26221f; --city-block: #2e2926; --city-building: #e0457a; --city-building2: #a8325c;
+  --city-landmark: #ff2d6a; --city-edge: #1b1b1e; --city-plaza: #5a2a38; --city-park: #3a332e; --city-tree: #15130f;
+  --city-water: #b9b9bb; --city-bank: #77706b; --city-wall: #f4f1ee; --city-field: #4b3f37; --city-field-line: #6e5e53;
+  --city-port: #34302d; --city-accent: #ff2d6a;
+}
+.ss-city-look-blueprint {
+  --city-road: #123a6b; --city-ground: #174578; --city-block: #1d4f8c; --city-building: #e8f1ff; --city-building2: #bcd6ff;
+  --city-landmark: #ffcc33; --city-edge: #123a6b; --city-plaza: #2a6aa6; --city-park: #1f5a7a; --city-tree: #7fe0ff;
+  --city-water: #0d2f57; --city-bank: #9fc0ea; --city-wall: #ffffff; --city-field: #164273; --city-field-line: #2a5f99;
+  --city-port: #1a4a82; --city-accent: #ffcc33;
+}
+.ss-city-look-graphite {
+  --city-road: #262a33; --city-ground: #2d323c; --city-block: #343a46; --city-building: #8e97a8; --city-building2: #6c7586;
+  --city-landmark: #e8453a; --city-edge: #262a33; --city-plaza: #4b5262; --city-park: #2f4a3c; --city-tree: #4f7a5c;
+  --city-water: #1c2028; --city-bank: #5d6678; --city-wall: #d0d4dc; --city-field: #2b3038; --city-field-line: #3a404b;
+  --city-port: #303642; --city-accent: #f2c22e;
+}
+
 /* Мапа сектора (ГМ-панель → ЗОРЯНІ МАПИ): палітра полотна. */
 :root {
   --sector-bg: #0c0d12; --sector-field: #13141b; --sector-edge: #3a3d4c; --sector-hex: #2c2f3b; --sector-num: #727789;
