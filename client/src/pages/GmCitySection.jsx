@@ -53,7 +53,7 @@ function loadDraft() {
 // Палітра стилю з theme.css: клас .ss-city-look-<id> на тимчасовому елементі.
 // Значення none — шар не малюється (порожній рядок для drawCity).
 const PAL_KEYS = [
-  'land', 'water', 'waterDeep', 'relief', 'cityGrid', 'park', 'tree', 'plaza', 'port', 'casing', 'street', 'streetScale',
+  'land', 'water', 'waterDeep', 'relief', 'cityGrid', 'park', 'tree', 'plaza', 'port', 'casing', 'street', 'streetScale', 'rail',
   'bank', 'main', 'mainScale', 'mainDash', 'ages', 'buildingEdge', 'buildingGlow', 'building', 'building2', 'tall',
   'accent', 'wall', 'coast', 'coastWidth', 'glow', 'grid', 'hud',
 ];
@@ -83,6 +83,7 @@ const COLOR_KEYS = [
   { k: 'coast', label: 'БЕРЕГ' },
   { k: 'main', label: 'МАГІСТРАЛІ' },
   { k: 'street', label: 'ВУЛИЦІ' },
+  { k: 'rail', label: 'ЗАЛІЗНИЦЯ' },
   { k: 'building', label: 'БУДІВЛІ' },
   { k: 'building2', label: 'ВЕЛИКІ БУДІВЛІ' },
   { k: 'tall', label: 'ВИСОТКИ' },

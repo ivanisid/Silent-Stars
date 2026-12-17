@@ -134,6 +134,7 @@ export function generateCity(opts) {
   const nD = simplex(rng(seed + 3));
   const nA = simplex(rng(seed + 4));
   const nP = simplex(rng(seed + 5));
+  const r2 = rng(seed + 6); // парки, залізниця, розв'язки, пристані, форми будівель
   const size = clamp(Number(o.size) || 3, 1, 5);
   const dens0 = clamp(Number(o.density) || 0, 0, 100) / 100;
   const R = 230 + size * 85;
@@ -296,6 +297,41 @@ export function generateCity(opts) {
     }
   }
 
+  // Великі парки: плями неправильної форми; вулиці їх оминають, головні дороги проходять крізь.
+  const zones = [];
+  const zoneR = (z, a) => z.r * (1 + 0.18 * Math.sin(3 * a + z.ph) + 0.1 * Math.sin(5 * a + z.ph2));
+  const nZones = o.type === 'old' ? 1 : 1 + Math.floor(size / 2);
+  for (let k = 0; zones.length < nZones && k < 80; k++) {
+    const a = r2() * Math.PI * 2;
+    const d = R * (0.25 + r2() * 0.55);
+    const x = plaza.x + Math.cos(a) * d;
+    const y = plaza.y + Math.sin(a) * d;
+    const rad = (26 + size * 8) * (0.8 + r2() * 0.5) * (o.type === 'old' ? 0.75 : 1);
+    if (x < rad || y < rad || x > W - rad || y > H - rad) continue;
+    if (isWet(x, y) || densAt(x, y) < 0.3 || inPort(x, y, rad + 10) || inPlaza(x, y, rad + 20)) continue;
+    if (zones.some((z) => Math.hypot(z.x - x, z.y - y) < z.r + rad + 40)) continue;
+    if (wall && Math.abs(Math.hypot(x - plaza.x, y - plaza.y) - R * 0.5) < rad + 10) continue;
+    const z = { x, y, r: rad, ph: r2() * 6.28, ph2: r2() * 6.28 };
+    // Увесь парк — на суші.
+    let dry = true;
+    for (let q = 0; q < 24 && dry; q++) {
+      const a2 = (q / 24) * Math.PI * 2;
+      for (const f of [0.5, 1.15]) if (isWet(x + Math.cos(a2) * zoneR(z, a2) * f, y + Math.sin(a2) * zoneR(z, a2) * f)) dry = false;
+    }
+    if (dry) zones.push(z);
+  }
+  // Радіус парку — від 0.72r до 1.28r: далі за межею точно поза, ближче — точно всередині.
+  const inZone = (x, y, m = 0) => zones.some((z) => {
+    const dx = x - z.x;
+    const dy = y - z.y;
+    const d2 = dx * dx + dy * dy;
+    const hi = z.r * 1.28 + m;
+    if (d2 > hi * hi) return false;
+    const lo = z.r * 0.72 + m;
+    if (lo > 0 && d2 < lo * lo) return true;
+    return Math.sqrt(d2) < zoneR(z, Math.atan2(dy, dx)) + m;
+  });
+
   // 4. Дороги.
   const hash = new Hash(16);
   const roads = []; // { pts, level, bridges: [[i0, i1]] }
@@ -333,6 +369,7 @@ export function generateCity(opts) {
         if (level === 1 && densAt(x, y) < P.minDens) break;
         if (level === 0 && densAt(x, y) < 0.02 && !isWet(x, y)) break;
         if (inPort(x, y, 6) || inPlaza(x, y, level ? 2 : -plazaR * 0.4)) break;
+        if (level === 1 && inZone(x, y, 3)) break;
         if (isWet(x, y)) {
           wetRun += STEP;
           if (level === 1 || o.water !== 'river' || wetRun > riverW * 1.8) break;
@@ -395,6 +432,7 @@ export function generateCity(opts) {
     while (queue.length && guard++ < 6000) {
       const [x, y, fam] = queue.shift();
       if (x < 0 || y < 0 || x > W || y > H || isWet(x, y) || inPort(x, y, 4) || inPlaza(x, y, 2)) continue;
+      if (level === 1 && inZone(x, y, 4)) continue;
       const dd = densAt(x, y);
       if (dd < (level ? P.minDens : 0.05)) continue;
       const sepHere = sep * (1 + (1 - dd) * 1.2);
@@ -463,7 +501,211 @@ export function generateCity(opts) {
     for (let i = 0; i < OW; i++) {
       const x = (i + 0.5) * OC;
       const y = (j + 0.5) * OC;
-      if (inPort(x, y, 6) || inPlaza(x, y)) occ[j * OW + i] = 1;
+      if (inPort(x, y, 6) || inPlaza(x, y) || inZone(x, y, 2)) occ[j * OW + i] = 1;
+    }
+  }
+
+  const stampQuad = (q) => {
+    const [a, b, , d] = q;
+    const n1 = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / OC) * 2;
+    const n2 = Math.ceil(Math.hypot(d[0] - a[0], d[1] - a[1]) / OC) * 2;
+    for (let s1 = 0; s1 <= n1; s1++) {
+      for (let t1 = 0; t1 <= n2; t1++) {
+        const x = a[0] + ((b[0] - a[0]) * s1) / n1 + ((d[0] - a[0]) * t1) / n2;
+        const y = a[1] + ((b[1] - a[1]) * s1) / n1 + ((d[1] - a[1]) * t1) / n2;
+        const i = Math.floor(x / OC);
+        const j = Math.floor(y / OC);
+        if (i >= 0 && j >= 0 && i < OW && j < OH) occ[j * OW + i] = 1;
+      }
+    }
+  };
+  // Прямокутник уздовж напрямку (ux, uy): s — уздовж, t — поперек, від точки (x, y).
+  const rect = (x, y, ux, uy, s0, s1, t0, t1) => [
+    [x + ux * s0 - uy * t0, y + uy * s0 + ux * t0],
+    [x + ux * s1 - uy * t0, y + uy * s1 + ux * t0],
+    [x + ux * s1 - uy * t1, y + uy * s1 + ux * t1],
+    [x + ux * s0 - uy * t1, y + uy * s0 + ux * t1],
+  ];
+
+  // Кругові розв'язки: перетини магістралей сучасного міста.
+  const rounds = [];
+  if (o.type === 'modern') {
+    const segs = new Map();
+    const cell = 40;
+    const cross = [];
+    roads.forEach((rd, ri) => {
+      if (rd.level) return;
+      for (let q = 0; q < rd.pts.length - 1; q++) {
+        const a = rd.pts[q];
+        const b = rd.pts[q + 1];
+        const key = Math.floor((a[0] + b[0]) / 2 / cell) * 4096 + Math.floor((a[1] + b[1]) / 2 / cell);
+        for (let di = -1; di <= 1; di++) {
+          for (let dj = -1; dj <= 1; dj++) {
+            const list = segs.get(key + di * 4096 + dj);
+            if (!list) continue;
+            for (const [rj, c, d] of list) {
+              if (rj === ri) continue;
+              const g = segCross(a, b, c, d);
+              if (g) cross.push(g);
+            }
+          }
+        }
+        let list = segs.get(key);
+        if (!list) segs.set(key, (list = []));
+        list.push([ri, a, b]);
+      }
+    });
+    const rr = 8 + size;
+    for (const g of cross) {
+      if (rounds.length >= 4 + size) break;
+      if (r2() < 0.45) continue;
+      if (isWet(g[0], g[1]) || inPlaza(g[0], g[1], 40) || inPort(g[0], g[1], 30) || densAt(g[0], g[1]) < 0.25) continue;
+      if (rounds.some((q) => Math.hypot(q[0] - g[0], q[1] - g[1]) < 90)) continue;
+      rounds.push([g[0], g[1], rr]);
+      stamp(g[0], g[1], rr + P.mainW / 2 + P.setback + 2);
+    }
+  }
+
+  // Залізниця (сучасне місто від розміру 2): плавна лінія повз центр, мости через ріку,
+  // вокзал у найближчій до центру точці.
+  let rail = null;
+  const railBridges = [];
+  let station = null;
+  if (o.type === 'modern' && size >= 2) {
+    for (let k = 0; k < 40 && !rail; k++) {
+      const ang = r2() * Math.PI;
+      const off = (0.22 + r2() * 0.25) * R * (r2() < 0.5 ? 1 : -1);
+      const ux = Math.cos(ang);
+      const uy = Math.sin(ang);
+      const ph = r2() * 100;
+      const pieces = [];
+      let cur = [];
+      let wetRun = 0;
+      for (let t = -1500; t <= 1500; t += 8) {
+        const w = off + 70 * fbm(nA, t * 0.0015 + ph, 3.7, 2);
+        const x = cx + ux * t - uy * w;
+        const y = cy + uy * t + ux * w;
+        const inside = x > -10 && y > -10 && x < W + 10 && y < H + 10;
+        const wet = inside && isWet(x, y);
+        wetRun = wet ? wetRun + 8 : 0;
+        const bad = !inside || inPort(x, y, 12) || inPlaza(x, y, 25) || (wet && (o.water !== 'river' || wetRun > riverW * 1.6));
+        if (bad) {
+          if (cur.length) pieces.push(cur);
+          cur = [];
+        } else cur.push([x, y]);
+      }
+      if (cur.length) pieces.push(cur);
+      let best = null;
+      for (const pc of pieces) {
+        while (pc.length && isWet(pc[pc.length - 1][0], pc[pc.length - 1][1])) pc.pop();
+        while (pc.length && isWet(pc[0][0], pc[0][1])) pc.shift();
+        if (!best || pc.length > best.length) best = pc;
+      }
+      if (best && best.length * 8 > R * 1.3) rail = best;
+    }
+    if (rail) {
+      let start = -1;
+      for (let q = 0; q < rail.length; q++) {
+        const w = isWet(rail[q][0], rail[q][1]);
+        if (w && start < 0) start = Math.max(0, q - 1);
+        if (!w && start >= 0) {
+          railBridges.push(rail.slice(start, q + 1));
+          start = -1;
+        }
+      }
+      for (const q of rail) stamp(q[0], q[1], 6);
+      let bi = 0;
+      let bd = Infinity;
+      rail.forEach((q, i) => {
+        const d = Math.hypot(q[0] - plaza.x, q[1] - plaza.y);
+        if (i > 8 && i < rail.length - 9 && d < bd) {
+          bd = d;
+          bi = i;
+        }
+      });
+      if (bi) {
+        const a = rail[bi - 6];
+        const b = rail[bi + 6];
+        const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const ux = (b[0] - a[0]) / L;
+        const uy = (b[1] - a[1]) / L;
+        const [x, y] = rail[bi];
+        // Сторона вокзалу — до центру міста.
+        const sd = -uy * (plaza.x - x) + ux * (plaza.y - y) > 0 ? 1 : -1;
+        const platform = rect(x, y, ux, uy, -40, 40, sd * 4, sd * 9);
+        const hall = rect(x, y, ux, uy, -26, 26, sd * 10, sd * 26);
+        if (!hall.some((q) => isWet(q[0], q[1]))) {
+          stampQuad(platform);
+          stampQuad(hall);
+          station = { platform, hall };
+        }
+      }
+    }
+  }
+
+  // Пристані вздовж води й поромні переправи (узбережжя, острови).
+  const piers = [];
+  const ferries = [];
+  if (o.water !== 'none') {
+    const shore = [];
+    for (let y = 12; y < H - 12; y += 10) {
+      for (let x = 12; x < W - 12; x += 10) {
+        if (isWet(x, y) || densAt(x, y) < 0.2) continue;
+        const gx = bilinear(wet, x + 6, y) - bilinear(wet, x - 6, y);
+        const gy = bilinear(wet, x, y + 6) - bilinear(wet, x, y - 6);
+        const gl = Math.hypot(gx, gy);
+        if (gl < 1e-4) continue;
+        const ux = gx / gl;
+        const uy = gy / gl;
+        if (!isWet(x + ux * 10, y + uy * 10)) continue;
+        shore.push([x, y, ux, uy, r2()]);
+      }
+    }
+    shore.sort((a, b) => a[4] - b[4]);
+    // Пристані: вузькі помости в воду, перпендикулярно до берега.
+    const nPiers = o.water === 'river' ? 3 + size : 5 + size * 2;
+    for (const [x, y, ux, uy] of shore) {
+      if (piers.length >= nPiers) break;
+      if (piers.some((q) => Math.hypot(q.x - x, q.y - y) < 40) || inPort(x, y, 20)) continue;
+      const len = o.water === 'river' ? 10 + r2() * 6 : 16 + r2() * 18;
+      let s0 = 0;
+      while (s0 < 12 && !isWet(x + ux * s0, y + uy * s0)) s0 += 2;
+      const tip = [x + ux * (s0 + len), y + uy * (s0 + len)];
+      if (!isWet(tip[0], tip[1]) || !isWet(x + ux * (s0 + len + 8), y + uy * (s0 + len + 8))) continue;
+      const pw = o.water === 'river' ? 3 : 4 + r2() * 3;
+      piers.push({ x, y, p: rect(x, y, ux, uy, 0, s0 + len, -pw / 2, pw / 2) });
+    }
+    // Пороми: від берега через воду до іншого берега.
+    if (o.water === 'coast' || o.water === 'islands') {
+      const nF = o.water === 'islands' ? 4 : 2;
+      for (const [x, y, ux, uy] of shore) {
+        if (ferries.length >= nF) break;
+        if (densAt(x, y) < 0.35 || inPort(x, y, 20)) continue;
+        if (ferries.some((f) => Math.hypot(f.a[0] - x, f.a[1] - y) < 160 || Math.hypot(f.b[0] - x, f.b[1] - y) < 160)) continue;
+        for (const da of [0, 0.3, -0.3, 0.6, -0.6]) {
+          const dx = ux * Math.cos(da) - uy * Math.sin(da);
+          const dy = ux * Math.sin(da) + uy * Math.cos(da);
+          let t = 8;
+          let ok = false;
+          while (t < 520) {
+            const px = x + dx * t;
+            const py = y + dy * t;
+            if (px < 10 || py < 10 || px > W - 10 || py > H - 10) break;
+            if (!isWet(px, py)) {
+              ok = t > 90 && densAt(px, py) > 0.05;
+              break;
+            }
+            t += 6;
+          }
+          if (!ok) continue;
+          const b = [x + dx * t, y + dy * t];
+          if (ferries.some((f) => segCross(f.a, f.b, [x, y], b))) continue;
+          ferries.push({ a: [x + dx * 14, y + dy * 14], b: [b[0] - dx * 14, b[1] - dy * 14] });
+          piers.push({ x, y, p: rect(x, y, dx, dy, 0, 16, -3, 3) });
+          piers.push({ x: b[0], y: b[1], p: rect(b[0], b[1], -dx, -dy, 0, 16, -3, 3) });
+          break;
+        }
+      }
     }
   }
 
@@ -595,7 +837,9 @@ export function generateCity(opts) {
             }
             fill(bp);
             const age = clamp(Math.hypot(mx - cx, my - cy) / (R * 1.1) + 0.25 * fbm(nD, mx * 0.01, my * 0.01, 2) + (r() - 0.5) * 0.25, 0, 0.999);
-            buildings.push({ p: bp, age, big: ind || (rd.level === 0 && r() < 0.3), tall: o.type === 'modern' && Math.hypot(mx - cx, my - cy) < R * 0.3 && r() < 0.5 });
+            const big = ind || (rd.level === 0 && r() < 0.3);
+            const tall = o.type === 'modern' && Math.hypot(mx - cx, my - cy) < R * 0.3 && r() < 0.5;
+            for (const sp of shapeOf(bp, { tall, big, ind, old: o.type === 'old' }, r2)) buildings.push({ p: sp, age, big, tall });
           }
           q = q2;
         }
@@ -611,6 +855,62 @@ export function generateCity(opts) {
     if (!parkAt(x, y) || occ[Math.floor(y / OC) * OW + Math.floor(x / OC)] || densAt(x, y) < 0.25) continue;
     trees.push([x, y, 1.5 + r() * 2]);
   }
+
+  // Геометрія великих парків: контур, ставок, доріжки, дерева.
+  const parkZones = zones.map((z) => {
+    const poly = [];
+    for (let k = 0; k < 48; k++) {
+      const a = (k / 48) * Math.PI * 2;
+      const rr = zoneR(z, a);
+      poly.push([z.x + Math.cos(a) * rr, z.y + Math.sin(a) * rr]);
+    }
+    let pond = null;
+    if (r2() < 0.6) {
+      const pa = r2() * Math.PI;
+      const pr = z.r * (0.22 + r2() * 0.12);
+      const po = [z.x + (r2() - 0.5) * z.r * 0.6, z.y + (r2() - 0.5) * z.r * 0.6];
+      pond = [];
+      for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2;
+        const w = 1 + 0.15 * Math.sin(3 * a + z.ph);
+        const ex = Math.cos(a) * pr * 1.5 * w;
+        const ey = Math.sin(a) * pr * w;
+        pond.push([po[0] + ex * Math.cos(pa) - ey * Math.sin(pa), po[1] + ex * Math.sin(pa) + ey * Math.cos(pa)]);
+      }
+      // Ставок не під дорогою.
+      if (roads.some((rd) => rd.pts.some((q) => Math.hypot(q[0] - po[0], q[1] - po[1]) < pr * 1.6 + 6))) pond = null;
+    }
+    const paths = [];
+    const nPaths = 2 + (r2() < 0.5 ? 1 : 0);
+    for (let k = 0; k < nPaths; k++) {
+      const a1 = r2() * Math.PI * 2;
+      const a2 = a1 + Math.PI * (0.6 + r2() * 0.8);
+      const p1 = [z.x + Math.cos(a1) * zoneR(z, a1) * 0.98, z.y + Math.sin(a1) * zoneR(z, a1) * 0.98];
+      const p2 = [z.x + Math.cos(a2) * zoneR(z, a2) * 0.98, z.y + Math.sin(a2) * zoneR(z, a2) * 0.98];
+      const m = [z.x + (r2() - 0.5) * z.r * 0.8, z.y + (r2() - 0.5) * z.r * 0.8];
+      const pts = [];
+      for (let t = 0; t <= 1.0001; t += 0.05) {
+        const u = 1 - t;
+        pts.push([u * u * p1[0] + 2 * u * t * m[0] + t * t * p2[0], u * u * p1[1] + 2 * u * t * m[1] + t * t * p2[1]]);
+      }
+      paths.push(pts);
+    }
+    const inPond = (x, y) => pond && pointIn(pond, x, y);
+    const nearPath = (x, y) => paths.some((pp) => pp.some((q) => Math.hypot(q[0] - x, q[1] - y) < 4));
+    const trees = [];
+    const nT = Math.round((z.r * z.r) / 28);
+    for (let k = 0; k < nT * 3 && trees.length < nT; k++) {
+      const a = r2() * Math.PI * 2;
+      const d = Math.sqrt(r2()) * zoneR(z, a) * 0.93;
+      const x = z.x + Math.cos(a) * d;
+      const y = z.y + Math.sin(a) * d;
+      if (isWet(x, y) || inPond(x, y) || nearPath(x, y)) continue;
+      // Галявини: дерева купами за шумом.
+      if (fbm(nP, x * 0.03, y * 0.03 + 9, 2) < -0.15) continue;
+      trees.push([x, y, 1.6 + r2() * 2.2]);
+    }
+    return { poly, pond, paths, trees };
+  });
 
   // Брами: перетини головних доріг з мурами.
   const gates = [];
@@ -678,7 +978,73 @@ export function generateCity(opts) {
     }
   }
 
-  return { W, H, type: o.type, cx, cy, R, elev, wet, dens, river, roads, bridges, buildings, parks, trees, wall, gates, ports, pads, plaza: { ...plaza, r: plazaR, poly: plazaPoly } };
+  if (station) buildings.push({ p: station.hall, age: 0.35, big: true, tall: false });
+
+  return {
+    W, H, type: o.type, cx, cy, R, elev, wet, dens, river, roads, bridges, buildings, parks, trees, wall, gates, ports, pads,
+    plaza: { ...plaza, r: plazaR, poly: plazaPoly }, parkZones, rounds, rail, railBridges, station, piers, ferries,
+  };
+}
+
+function pointIn(poly, x, y) {
+  let ins = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) ins = !ins;
+  }
+  return ins;
+}
+
+// Форма будівлі всередині ділянки bp (чотирикутник: 0–1 уздовж вулиці, 0–3 углиб).
+// Повертає один або кілька контурів: прямокутник, Г, Т, П (двір), восьмикутна вежа, резервуари.
+function shapeOf(bp, k, rnd) {
+  const [a, b, , d] = bp;
+  const ux = b[0] - a[0];
+  const uy = b[1] - a[1];
+  const vx = d[0] - a[0];
+  const vy = d[1] - a[1];
+  const lu = Math.hypot(ux, uy);
+  const lv = Math.hypot(vx, vy);
+  const at = (u, v) => [a[0] + ux * u + vx * v, a[1] + uy * u + vy * v];
+  const poly = (list) => list.map(([u, v]) => at(u, v));
+  const ring = (cu, cv, ru, rv, n = 8) => {
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const t = ((i + 0.5) / n) * Math.PI * 2;
+      out.push(at(cu + Math.cos(t) * ru, cv + Math.sin(t) * rv));
+    }
+    return out;
+  };
+  const x = rnd();
+  if (lu < 9 || lv < 9) return [bp];
+  if (k.ind && x < 0.3 && lu > lv * 1.5) {
+    // Резервуари: кола в ряд.
+    const n = Math.max(2, Math.min(4, Math.floor(lu / lv)));
+    const out = [];
+    for (let i = 0; i < n; i++) out.push(ring((i + 0.5) / n, 0.5, 0.42 / n, 0.42, 12));
+    return out;
+  }
+  if (k.tall) {
+    if (x < 0.3 && lu / lv < 1.6 && lv / lu < 1.6) return [ring(0.5, 0.5, 0.5, 0.5)];
+    if (x < 0.55) return [poly([[0, 0], [1, 0], [1, 0.55], [0.55, 0.55], [0.55, 1], [0, 1]])];
+    return [bp];
+  }
+  if (k.old && k.big && x < 0.4 && lu > 16 && lv > 14) {
+    const w = 0.3;
+    return [poly([[0, 0], [1, 0], [1, 1], [1 - w, 1], [1 - w, 0.4], [w, 0.4], [w, 1], [0, 1]])];
+  }
+  const pL = k.old ? 0.22 : 0.18;
+  if (x < pL) {
+    const cu = 0.45 + rnd() * 0.2;
+    const cv = 0.45 + rnd() * 0.2;
+    return [rnd() < 0.5 ? poly([[0, 0], [1, 0], [1, cv], [cu, cv], [cu, 1], [0, 1]]) : poly([[0, 0], [1, 0], [1, 1], [1 - cu, 1], [1 - cu, cv], [0, cv]])];
+  }
+  if (!k.old && x < pL + 0.1 && lu > 14) {
+    const c1 = 0.3;
+    return [poly([[0, 0], [1, 0], [1, 0.5], [1 - c1, 0.5], [1 - c1, 1], [c1, 1], [c1, 0.5], [0, 0.5]])];
+  }
+  return [bp];
 }
 
 function segCross(a, b, c, d) {
@@ -987,18 +1353,47 @@ export function drawCity(ctx, c, pal, view = {}) {
     ctx.drawImage(off, 0, 0);
   }
 
-  // Парки.
+  // Парки: великі (з ставками й доріжками) і малі вздовж вулиць.
   if (pal.park) {
     ctx.fillStyle = pal.park;
     ctx.beginPath();
     for (const p of c.parks) polyPath(ctx, p);
+    for (const z of c.parkZones) polyPath(ctx, z.poly);
     ctx.fill();
+    const ponds = c.parkZones.filter((z) => z.pond);
+    if (ponds.length) {
+      ctx.beginPath();
+      for (const z of ponds) polyPath(ctx, z.pond);
+      ctx.fillStyle = pal.water;
+      ctx.fill();
+      if (pal.coast) {
+        ctx.strokeStyle = pal.coast;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+    const path = pal.street || pal.main;
+    if (path) {
+      ctx.beginPath();
+      for (const z of c.parkZones) for (const pp of z.paths) linePath(ctx, pp);
+      ctx.strokeStyle = path;
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     if (pal.tree) {
       ctx.fillStyle = pal.tree;
       ctx.beginPath();
       for (const [x, y, rr] of c.trees) {
         ctx.moveTo(x + rr, y);
         ctx.arc(x, y, rr, 0, Math.PI * 2);
+      }
+      for (const z of c.parkZones) {
+        for (const [x, y, rr] of z.trees) {
+          ctx.moveTo(x + rr, y);
+          ctx.arc(x, y, rr, 0, Math.PI * 2);
+        }
       }
       ctx.fill();
     }
@@ -1051,6 +1446,102 @@ export function drawCity(ctx, c, pal, view = {}) {
   }
   roadPass(0, pal.main, P.mainW * num(pal.mainScale, 1));
   if (pal.mainDash) roadPass(0, pal.mainDash, 1.2, [6, 6]);
+
+  // Кругові розв'язки: кільце дороги й острівець.
+  if (c.rounds.length && pal.main) {
+    const mw = P.mainW * num(pal.mainScale, 1);
+    if (pal.casing) {
+      ctx.beginPath();
+      for (const [x, y, rr] of c.rounds) {
+        ctx.moveTo(x + rr, y);
+        ctx.arc(x, y, rr, 0, Math.PI * 2);
+      }
+      ctx.strokeStyle = pal.casing;
+      ctx.lineWidth = P.mainW + 2.2;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    for (const [x, y, rr] of c.rounds) {
+      ctx.moveTo(x + rr, y);
+      ctx.arc(x, y, rr, 0, Math.PI * 2);
+    }
+    ctx.strokeStyle = pal.main;
+    ctx.lineWidth = mw;
+    if (glow) {
+      ctx.shadowColor = pal.main;
+      ctx.shadowBlur = glow;
+    }
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    for (const [x, y, rr] of c.rounds) {
+      const ir = Math.max(2, rr - mw / 2 - 0.5);
+      ctx.moveTo(x + ir, y);
+      ctx.arc(x, y, ir, 0, Math.PI * 2);
+    }
+    ctx.fillStyle = pal.park || pal.land;
+    ctx.fill();
+  }
+
+  // Залізниця: мости, полотно зі шпалами, платформа вокзалу.
+  if (c.rail && pal.rail) {
+    if (c.railBridges.length && pal.bank) {
+      ctx.beginPath();
+      for (const br of c.railBridges) linePath(ctx, br);
+      ctx.strokeStyle = pal.bank;
+      ctx.lineWidth = 9;
+      ctx.stroke();
+    }
+    if (c.station && pal.plaza) {
+      ctx.beginPath();
+      polyPath(ctx, c.station.platform);
+      ctx.fillStyle = pal.plaza;
+      ctx.fill();
+    }
+    ctx.beginPath();
+    linePath(ctx, c.rail);
+    ctx.strokeStyle = pal.rail;
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'butt';
+    if (glow) {
+      ctx.shadowColor = pal.rail;
+      ctx.shadowBlur = glow;
+    }
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = pal.land;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineCap = 'round';
+  }
+
+  // Пристані й поромні переправи.
+  const pierColor = pal.bank || pal.main;
+  if (c.piers.length && pierColor) {
+    ctx.beginPath();
+    for (const q of c.piers) polyPath(ctx, q.p);
+    ctx.fillStyle = pierColor;
+    ctx.fill();
+  }
+  if (c.ferries.length && (pal.main || pal.accent)) {
+    ctx.beginPath();
+    for (const f of c.ferries) {
+      ctx.moveTo(f.a[0], f.a[1]);
+      ctx.lineTo(f.b[0], f.b[1]);
+    }
+    ctx.strokeStyle = pal.main || pal.accent;
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 6]);
+    if (glow) {
+      ctx.shadowColor = ctx.strokeStyle;
+      ctx.shadowBlur = glow * 0.6;
+    }
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.setLineDash([]);
+  }
 
   // Будівлі.
   const ages = pal.ages ? pal.ages.split(/\s+/).filter(Boolean) : null;
