@@ -61,7 +61,7 @@ function loadDraft() {
 const PAL_KEYS = [
   'land', 'water', 'waterDeep', 'relief', 'cityGrid', 'park', 'tree', 'plaza', 'port', 'casing', 'street', 'streetScale', 'rail',
   'bank', 'main', 'mainScale', 'mainDash', 'ages', 'buildingEdge', 'buildingGlow', 'building', 'building2', 'tall',
-  'accent', 'wall', 'coast', 'coastWidth', 'glow', 'grid', 'hud',
+  'accent', 'wall', 'coast', 'coastWidth', 'glow', 'grid', 'hud', 'roofs', 'hatch', 'waterLines', 'grain', 'gridLabel',
 ];
 const cssName = (k) => `--city-${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
 const palettes = new Map();
@@ -138,7 +138,12 @@ export default function GmCitySection() {
   const [histInfo, setHistInfo] = useState({ u: 0, r: 0 });
   const [ask, confirmEl] = useConfirm();
 
-  const pal = useMemo(() => ({ ...readPalette(state.look), ...state.colors }), [state.look, state.colors]);
+  // Власний колір будівель замінює різнокольорові дахи стилю.
+  const pal = useMemo(() => {
+    const p = { ...readPalette(state.look), ...state.colors };
+    if (state.colors.building) p.roofs = '';
+    return p;
+  }, [state.look, state.colors]);
   const city = useMemo(
     () => generateCity({
       seed: state.seed, type: state.type, size: state.size, density: state.density, water: state.water,
@@ -148,7 +153,7 @@ export default function GmCitySection() {
   );
   const canvasRef = useRef(null);
   const drag = useRef(null);
-  const riverTab = tab === 'rivers' && state.water === 'river';
+  const riverTab = tab === 'rivers';
   const rivers = dragPts || state.rivers || city.riverCtrl || [];
   const dirty = useRef(false);
   const skipDirty = useRef(true);
@@ -519,7 +524,7 @@ export default function GmCitySection() {
   const tabs = [
     { id: 'city', label: 'МІСТО' },
     { id: 'districts', label: 'РАЙОНИ' },
-    ...(state.water === 'river' ? [{ id: 'rivers', label: 'РІКИ' }] : []),
+    { id: 'rivers', label: 'РІКИ' },
     { id: 'look', label: 'ОФОРМЛЕННЯ' },
   ];
   const curTab = tabs.some((t) => t.id === tab) ? tab : 'city';

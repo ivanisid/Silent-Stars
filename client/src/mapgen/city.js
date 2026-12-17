@@ -38,6 +38,13 @@ export const CITY_LOOKS = [
   { id: 'epoch', label: 'ЕПОХИ' },
   { id: 'relief', label: 'РЕЛЬЄФ' },
   { id: 'blueprint', label: 'КРЕСЛЕННЯ' },
+  { id: 'staff', label: 'ШТАБНА' },
+  { id: 'cyber', label: 'КІБЕРПАНК' },
+  { id: 'engraving', label: 'ГРАВЮРА' },
+  { id: 'satellite', label: 'СУПУТНИК' },
+  { id: 'winter', label: 'ЗИМА' },
+  { id: 'mars', label: 'МАРС' },
+  { id: 'thermal', label: 'ТЕПЛОВІЗОР' },
 ];
 export const lookOf = (id) => CITY_LOOKS.find((l) => l.id === id) || CITY_LOOKS[0];
 
@@ -350,9 +357,14 @@ export function generateCity(opts) {
       }
       riverCtrl = ctrl.length >= 2 ? [ctrl.map((p) => [Math.round(p[0]), Math.round(p[1])])] : [];
     }
-    riverLines = riverCtrl.map((c) => riverPath(c));
-    river = riverLines[0] || null;
+  } else {
+    // Інші типи води: ріки лише ті, що ГМ додав вручну.
+    riverW = 40 + size * 8;
+    riverCtrl = cleanRivers(o.rivers) || [];
   }
+  riverLines = riverCtrl.map((c) => riverPath(c));
+  river = riverLines[0] || null;
+  const sea = new Uint8Array(GW * GH);
   for (let j = 0; j < GH; j++) {
     for (let i = 0; i < GW; i++) {
       const x = (i + 0.5) * CS;
@@ -366,7 +378,9 @@ export function generateCity(opts) {
         w = s - 0.55 + 0.45 * fbm(nW, x * 0.003, y * 0.003, 5);
       } else if (o.water === 'islands') {
         w = 0.05 - (fbm(nW, x * 0.0028, y * 0.0028, 5) + 0.55 * (1 - d * 0.9));
-      } else if (o.water === 'river') {
+      }
+      if (w > 0) sea[k] = 1;
+      if (riverLines.length) {
         let best = Infinity;
         for (const ln of riverLines) {
           const bb = ln.bb;
@@ -380,13 +394,15 @@ export function generateCity(opts) {
         }
         if (best < Infinity) {
           const half = riverW / 2 * (1 + 0.35 * fbm(nW, x * 0.006, y * 0.006, 2));
-          w = (half - Math.sqrt(best)) / 40;
+          w = Math.max(w, (half - Math.sqrt(best)) / 40);
         }
       }
       wet[k] = w;
     }
   }
   const isWet = (x, y) => bilinear(wet, x, y) > 0;
+  // Море (узбережжя, острови) мостами не перетинається, ріка — так.
+  const isSea = (x, y) => sea[clamp(Math.floor(y / CS), 0, GH - 1) * GW + clamp(Math.floor(x / CS), 0, GW - 1)] === 1;
 
   // 2. Щільність.
   const dens = new Float32Array(GW * GH);
@@ -673,7 +689,7 @@ export function generateCity(opts) {
           if (!wetRun && (level === 1 || bridgeNear(x, y))) break;
           if (!wetRun) wetFrom = [x, y];
           wetRun += STEP;
-          if (level === 1 || o.water !== 'river' || wetRun > riverW * 1.8) break;
+          if (level === 1 || isSea(x, y) || wetRun > riverW * 1.8) break;
         } else {
           if (wetRun && wetFrom) bridgeAt.push([(wetFrom[0] + x) / 2, (wetFrom[1] + y) / 2]);
           wetRun = 0;
@@ -715,7 +731,7 @@ export function generateCity(opts) {
     for (const [x, y] of line) {
       const out = x < -10 || y < -10 || x > W + 10 || y > H + 10;
       const wet = !out && isWet(x, y);
-      if (out || inPort(x, y, 8) || inPlaza(x, y, -plazaR * 0.3) || (wet && o.water !== 'river')) {
+      if (out || inPort(x, y, 8) || inPlaza(x, y, -plazaR * 0.3) || (wet && isSea(x, y))) {
         flush();
         continue;
       }
@@ -1049,7 +1065,7 @@ export function generateCity(opts) {
         const inside = x > -10 && y > -10 && x < W + 10 && y < H + 10;
         const wet = inside && isWet(x, y);
         wetRun = wet ? wetRun + 8 : 0;
-        const bad = !inside || inPort(x, y, 12) || inPlaza(x, y, 25) || (wet && (o.water !== 'river' || wetRun > riverW * 1.6));
+        const bad = !inside || inPort(x, y, 12) || inPlaza(x, y, 25) || (wet && (isSea(x, y) || wetRun > riverW * 1.6));
         if (bad) {
           if (cur.length) pieces.push(cur);
           cur = [];
@@ -1107,7 +1123,7 @@ export function generateCity(opts) {
   // Пристані вздовж води й поромні переправи (узбережжя, острови).
   const piers = [];
   const ferries = [];
-  if (o.water !== 'none') {
+  if (o.water !== 'none' || riverLines.length) {
     const shore = [];
     for (let y = 12; y < H - 12; y += 10) {
       for (let x = 12; x < W - 12; x += 10) {
@@ -1124,16 +1140,16 @@ export function generateCity(opts) {
     }
     shore.sort((a, b) => a[4] - b[4]);
     // Пристані: вузькі помости в воду, перпендикулярно до берега.
-    const nPiers = o.water === 'river' ? 3 + size : 5 + size * 2;
+    const nPiers = o.water === 'river' || o.water === 'none' ? 3 + size : 5 + size * 2;
     for (const [x, y, ux, uy] of shore) {
       if (piers.length >= nPiers) break;
       if (piers.some((q) => Math.hypot(q.x - x, q.y - y) < 40) || inPort(x, y, 20)) continue;
-      const len = o.water === 'river' ? 10 + r2() * 6 : 16 + r2() * 18;
+      const len = !isSea(x + ux * 14, y + uy * 14) ? 10 + r2() * 6 : 16 + r2() * 18;
       let s0 = 0;
       while (s0 < 12 && !isWet(x + ux * s0, y + uy * s0)) s0 += 2;
       const tip = [x + ux * (s0 + len), y + uy * (s0 + len)];
       if (!isWet(tip[0], tip[1]) || !isWet(x + ux * (s0 + len + 8), y + uy * (s0 + len + 8))) continue;
-      const pw = o.water === 'river' ? 3 : 4 + r2() * 3;
+      const pw = !isSea(x + ux * 14, y + uy * 14) ? 3 : 4 + r2() * 3;
       piers.push({ x, y, p: rect(x, y, ux, uy, 0, s0 + len, -pw / 2, pw / 2) });
     }
     // Пороми: від берега через воду до іншого берега.
@@ -1604,7 +1620,37 @@ function convexHull(pts) {
   return lo.concat(up);
 }
 
+// Колір даху з переліку --city-roofs — стабільно для кожної будівлі.
+const roofIdx = (b, n) => ((Math.imul(Math.round(b.p[0][0] * 10), 73856093) ^ Math.imul(Math.round(b.p[0][1] * 10), 19349663)) >>> 0) % n;
+const listOf = (v) => (v ? v.split(/\s+/).filter(Boolean) : null);
+
+// Шар ліній (штрихування, брижі на воді), обрізаний маскою.
+function maskedLines(ctx, color, step, ang, width, clip) {
+  const off = document.createElement('canvas');
+  off.width = W;
+  off.height = H;
+  const g = off.getContext('2d');
+  g.strokeStyle = color;
+  g.lineWidth = width;
+  g.beginPath();
+  const dx = Math.cos(ang);
+  const dy = Math.sin(ang);
+  const D = W + H;
+  for (let t = -D; t < D; t += step) {
+    const x = W / 2 - dy * t;
+    const y = H / 2 + dx * t;
+    g.moveTo(x - dx * D, y - dy * D);
+    g.lineTo(x + dx * D, y + dy * D);
+  }
+  g.stroke();
+  g.globalCompositeOperation = 'destination-in';
+  clip(g);
+  ctx.drawImage(off, 0, 0);
+}
+
 function drawBlocks(ctx, c, pal, ages) {
+  const roofs = listOf(pal.roofs);
+  const roofPolys = [];
   const list = c.buildings.map((b, i) => {
     let cy = 0;
     for (const q of b.p) cy += q[1];
@@ -1653,7 +1699,7 @@ function drawBlocks(ctx, c, pal, ages) {
   ctx.lineWidth = 0.8;
   for (const { b, h } of list) {
     const p = b.p;
-    const col = ages ? lerpColor(ages, b.age) : b.tall ? pal.tall || pal.building : b.big ? pal.building2 || pal.building : pal.building;
+    const col = ages ? lerpColor(ages, b.age) : roofs ? roofs[roofIdx(b, roofs.length)] : b.tall ? pal.tall || pal.building : b.big ? pal.building2 || pal.building : pal.building;
     const rgb = rgbOf(col);
     const ox = LEAN[0] * h;
     const oy = LEAN[1] * h;
@@ -1715,8 +1761,13 @@ function drawBlocks(ctx, c, pal, ages) {
       ctx.strokeStyle = edge;
       ctx.stroke();
     }
+    roofPolys.push(p.map((q) => [q[0] + ox, q[1] + oy]));
   }
+  return roofPolys;
 }
+
+let grainN = null;
+const grainNoise = () => (grainN ||= simplex(rng(424242)));
 
 // Тло: суша (з тінню рельєфу, якщо pal.relief > 0) і вода — растром 800×600.
 function drawGround(ctx, c, pal) {
@@ -1728,6 +1779,8 @@ function drawGround(ctx, c, pal) {
   const water = hexRgb(pal.water);
   const deep = hexRgb(pal.waterDeep || pal.water);
   const rel = Number(pal.relief) || 0;
+  const grain = Number(pal.grain) || 0;
+  const nG = grain ? grainNoise() : null;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const px = (x + 0.5) * S;
@@ -1746,6 +1799,12 @@ function drawGround(ctx, c, pal) {
         const k = 1 + sh * 0.22 * rel + e0 * 0.12 * rel;
         col = [land[0] * k, land[1] * k, land[2] * k];
       } else col = land;
+      if (grain && wv <= 0) {
+        const hsh = (((Math.imul(x, 374761393) + Math.imul(y, 668265263)) ^ 0x5bd1e995) >>> 0) / 4294967296;
+        const patch = fbm(nG, px * 0.012, py * 0.012, 3);
+        const k = 1 + grain * ((hsh - 0.5) * 0.12 + patch * 0.22);
+        col = [col[0] * k, col[1] * k, col[2] * k];
+      }
       img.data[o] = col[0];
       img.data[o + 1] = col[1];
       img.data[o + 2] = col[2];
@@ -1858,6 +1917,17 @@ export function drawCity(ctx, c, pal, view = {}) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   drawGround(ctx, c, pal);
+  const wetMask = (g) => {
+    const m = document.createElement('canvas');
+    m.width = GW;
+    m.height = GH;
+    const mi = m.getContext('2d').createImageData(GW, GH);
+    for (let k = 0; k < GW * GH; k++) mi.data[k * 4 + 3] = c.wet[k] > 0.15 ? 255 : 0;
+    m.getContext('2d').putImageData(mi, 0, 0);
+    g.imageSmoothingEnabled = true;
+    g.drawImage(m, 0, 0, W, H);
+  };
+  if (pal.waterLines) maskedLines(ctx, pal.waterLines, 5, 0, 0.8, wetMask);
 
   // Сітка всередині міста (стиль НЕОН): лише там, де є щільність.
   if (pal.cityGrid) {
@@ -2127,8 +2197,10 @@ export function drawCity(ctx, c, pal, view = {}) {
       ctx.stroke();
     }
   };
+  const roofs = listOf(pal.roofs);
+  let roofPolys = null;
   if (view.extrude) {
-    drawBlocks(ctx, c, pal, ages);
+    roofPolys = drawBlocks(ctx, c, pal, ages);
   } else if (ages) {
     const n = 24;
     for (let k = 0; k < n; k++) fillB((b) => Math.floor(b.age * n) === k, lerpColor(ages, (k + 0.5) / n));
@@ -2137,10 +2209,30 @@ export function drawCity(ctx, c, pal, view = {}) {
       ctx.shadowColor = pal.buildingGlow;
       ctx.shadowBlur = glow * 0.7;
     }
-    fillB((b) => !b.big && !b.tall, pal.building);
-    fillB((b) => b.big && !b.tall, pal.building2 || pal.building);
-    fillB((b) => b.tall, pal.tall || pal.building);
+    if (roofs) {
+      roofs.forEach((col, k) => fillB((b) => roofIdx(b, roofs.length) === k, col));
+    } else {
+      fillB((b) => !b.big && !b.tall, pal.building);
+      fillB((b) => b.big && !b.tall, pal.building2 || pal.building);
+      fillB((b) => b.tall, pal.tall || pal.building);
+    }
     ctx.shadowBlur = 0;
+  }
+  // Гравюра: штрихування будівель.
+  if (pal.hatch) {
+    maskedLines(ctx, pal.hatch, 2.6, -Math.PI / 4, 0.7, (g) => {
+      g.beginPath();
+      for (const p of roofPolys || c.buildings.map((b) => b.p)) polyPath(g, p);
+      g.fillStyle = '#000';
+      g.fill();
+    });
+    if (edge) {
+      ctx.beginPath();
+      for (const p of roofPolys || c.buildings.map((b) => b.p)) polyPath(ctx, p);
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
   }
 
   if (c.ports.length) {
@@ -2247,6 +2339,20 @@ export function drawCity(ctx, c, pal, view = {}) {
       ctx.lineTo(W, y + 0.5);
     }
     ctx.stroke();
+    if (pal.gridLabel) {
+      ctx.font = "600 13px 'Share Tech Mono', monospace";
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const tag = (t, x, y) => {
+        const w = ctx.measureText(t).width + 8;
+        ctx.fillStyle = pal.land;
+        ctx.fillRect(x - w / 2, y - 9, w, 18);
+        ctx.fillStyle = pal.gridLabel;
+        ctx.fillText(t, x, y);
+      };
+      for (let x = 100, n = 0; x < W; x += 100, n++) tag(String(n + 10).padStart(2, '0'), x, 14);
+      for (let y = 100, n = 0; y < H; y += 100, n++) tag(String(n + 40), 20, y);
+    }
   }
   if (pal.hud) drawHud(ctx, pal.hud);
   ctx.restore();
