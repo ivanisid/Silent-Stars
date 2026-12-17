@@ -116,7 +116,7 @@ function BiomeEditor({ biome, style, overridden, onStyle, onRename, onBase, onRe
   );
 }
 
-function BiomeRow({ marks, biome, style, value, open, onToggle, onShare, editor }) {
+function BiomeRow({ marks, biome, style, value, pct, open, onToggle, onShare, editor }) {
   return (
     <>
       <div className={`ss-biome${value > 0 ? ' on' : ''}${open ? ' open' : ''}`}>
@@ -126,6 +126,7 @@ function BiomeRow({ marks, biome, style, value, open, onToggle, onShare, editor 
         </button>
         <input type="range" min={0} max={100} step={1} value={value} onChange={(e) => onShare(biome.id, e.target.value)} aria-label={biome.label} />
         <input className="ss-input sm num" type="number" min={0} max={100} value={value} onChange={(e) => onShare(biome.id, e.target.value)} aria-label={biome.label} />
+        <span className="pct">{pct} %</span>
       </div>
       {open && editor}
     </>
@@ -152,6 +153,8 @@ export function BiomesPanel({
   // зменшили частку до 0, лишається до наступного відкриття вкладки, щоб рядок не зникав під рукою.
   const [keep, setKeep] = useState(() => new Set());
   const touch = (id) => setKeep((k) => (k.has(id) ? k : new Set(k).add(id)));
+  const weightSum = Object.values(shares).reduce((t, v) => t + Math.max(0, Number(v) || 0), 0);
+  const pctOf = (id) => (weightSum > 0 ? Math.round((Math.max(0, Number(shares[id]) || 0) * 100) / weightSum) : 0);
   const shown = (b) => (shares[b.id] || 0) > 0 || paintIds.includes(b.id) || keep.has(b.id) || open === b.id;
   const onShare = (id, v) => {
     touch(id);
@@ -250,6 +253,7 @@ export function BiomesPanel({
                 biome={b}
                 style={styleOf(b.id)}
                 value={shares[b.id] || 0}
+                pct={pctOf(b.id)}
                 open={open === b.id}
                 onToggle={() => setOpen(open === b.id ? null : b.id)}
                 onShare={onShare}

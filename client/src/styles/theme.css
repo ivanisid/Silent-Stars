@@ -2176,13 +2176,15 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 .ss-mapgen-seed .ss-input, .ss-mapgen-seed .ss-select { flex: 1; min-width: 0; }
 .ss-mapgen-seed:has(+ .ss-mapgen-seed) { border-bottom: none; padding-bottom: 0; }
 .ss-biome-group .gh { padding: 10px 14px 4px; font-size: 11px; letter-spacing: 2px; color: var(--text-dimmer); }
-.ss-biome { display: grid; grid-template-columns: minmax(0, 1fr) 72px 54px; gap: 8px; align-items: center; padding: 4px 14px; }
+.ss-biome { display: grid; grid-template-columns: minmax(0, 1fr) 64px 48px 40px; gap: 8px; align-items: center; padding: 4px 14px; }
 .ss-biome .pick { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0; background: transparent; border: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .ss-biome .sw { width: 40px; height: 24px; flex: none; display: block; border: 1px solid var(--panel-border); }
 .ss-biome .pick:hover .sw, .ss-biome.open .sw { border-color: var(--accent); }
 .ss-biome .nm { font-size: 11px; letter-spacing: 1px; line-height: 1.3; color: var(--text-dim); overflow-wrap: break-word; min-width: 0; }
 .ss-biome.on .nm, .ss-biome.open .nm { color: var(--text-bright); }
 .ss-biome input[type='range'] { width: 100%; accent-color: var(--accent); }
+.ss-biome .pct { font-size: 11px; text-align: right; white-space: nowrap; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.ss-biome.on .pct { color: var(--text-bright); }
 .ss-mapgen .ss-biome .ss-input.num { width: 100%; min-width: 0; text-align: right; padding-left: 4px; padding-right: 6px; -moz-appearance: textfield; appearance: textfield; }
 .ss-biome .ss-input::-webkit-inner-spin-button, .ss-biome .ss-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .ss-mapgen-tabs { padding: 10px 14px; border-bottom: 1px solid var(--rule); }
