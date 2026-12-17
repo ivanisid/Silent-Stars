@@ -1919,3 +1919,256 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
   .ss-ced-tools { top: 56px; }
   .ss-ced-area .ProseMirror { min-height: 40vh; }
 }
+
+/* ================= Генератор мап ================= */
+/* Палітра мапи не залежить від теми: мапа однакова для всіх. Смуги висот — за офіційними
+   мапами Lancer: низ біому → середина → верх, вище — спільна гірська рамка. */
+:root {
+  --map-sea-shallow: #aeeaf0;
+  --map-sea-deep: #62c3e6;
+  --map-lake: #aeeaf0;
+  --map-coast: #2c7fbf;
+  --map-river: #2c7fbf;
+  --map-grid: #33433799;
+  --map-label-ink: #1d1f1c;
+  --map-label-halo: #ffffff;
+  --map-label-water: #2a6fa8;
+  --map-select: #c0392b;
+  --map-faction-1: #c0392b;
+  --map-faction-2: #2c5fa8;
+  --map-faction-3: #8e44ad;
+  --map-faction-4: #d68910;
+  --map-faction-5: #17806d;
+  --map-faction-6: #6e2c00;
+  --map-faction-7: #b03a7a;
+  --map-faction-8: #34495e;
+  --map-mtn-1: #f1efd6;
+  --map-mtn-2: #dccb98;
+  --map-mtn-3: #c7a87e;
+  --map-mtn-4: #a9856a;
+  --map-mtn-5: #84604e;
+
+  --map-b-grass-lo: #93c7a8; --map-b-grass-mid: #72b273; --map-b-grass-hi: #dbe9b6; --map-b-grass-ink: #4c8a52;
+  --map-b-forest-lo: #86bd9b; --map-b-forest-mid: #65a568; --map-b-forest-hi: #c4dc9c; --map-b-forest-ink: #2e5a34;
+  --map-b-steppe-lo: #b5c992; --map-b-steppe-mid: #a6bd78; --map-b-steppe-hi: #e2e4b4; --map-b-steppe-ink: #6f8446;
+  --map-b-taiga-lo: #82b09d; --map-b-taiga-mid: #5f9475; --map-b-taiga-hi: #b8d2a8; --map-b-taiga-ink: #23483a;
+  --map-b-tundra-lo: #b8ccbc; --map-b-tundra-mid: #a5bca8; --map-b-tundra-hi: #e1e8d8; --map-b-tundra-ink: #6f8576;
+  --map-b-ice-lo: #e2f0f4; --map-b-ice-mid: #d6e9f0; --map-b-ice-hi: #f4f9fb; --map-b-ice-peak: #ffffff; --map-b-ice-ink: #9fc1cf;
+  --map-b-desert-lo: #ecd9a4; --map-b-desert-mid: #e5ca8b; --map-b-desert-hi: #f3e4bb; --map-b-desert-ink: #c39d58;
+  --map-b-badlands-lo: #d9b48a; --map-b-badlands-mid: #cc9f74; --map-b-badlands-hi: #e8d0ad; --map-b-badlands-ink: #a06e4c;
+  --map-b-salt-lo: #ece7da; --map-b-salt-mid: #e2dccb; --map-b-salt-hi: #f4f1e8; --map-b-salt-ink: #b9ad90;
+  --map-b-savanna-lo: #c3cf8a; --map-b-savanna-mid: #b5c46f; --map-b-savanna-hi: #e3e3ad; --map-b-savanna-ink: #6d7e33;
+  --map-b-jungle-lo: #6fae8a; --map-b-jungle-mid: #4f9a5c; --map-b-jungle-hi: #a3cc84; --map-b-jungle-ink: #1d4a28;
+  --map-b-swamp-lo: #8fb59a; --map-b-swamp-mid: #7aa483; --map-b-swamp-hi: #bfd3a7; --map-b-swamp-ink: #355f52;
+  --map-b-volcanic-lo: #8a7f7a; --map-b-volcanic-mid: #766b66; --map-b-volcanic-hi: #9d918a; --map-b-volcanic-peak: #3d3331; --map-b-volcanic-ink: #c4532e;
+
+  --map-b-terra-lo: #a6d08a; --map-b-terra-mid: #8fc46e; --map-b-terra-hi: #d7e9a6; --map-b-terra-ink: #5b8a42;
+  --map-b-urban-lo: #c9c6bf; --map-b-urban-mid: #b9b5ad; --map-b-urban-hi: #dedbd4; --map-b-urban-ink: #66625d;
+  --map-b-ruins-lo: #bdb6a6; --map-b-ruins-mid: #aca494; --map-b-ruins-hi: #d6d0c2; --map-b-ruins-ink: #675f50;
+  --map-b-warzone-lo: #b5a78c; --map-b-warzone-mid: #a39478; --map-b-warzone-hi: #d3c8b1; --map-b-warzone-ink: #574b3a;
+  --map-b-glassed-lo: #a2bab6; --map-b-glassed-mid: #88a8a4; --map-b-glassed-hi: #c9d9d6; --map-b-glassed-ink: #2f5652;
+  --map-b-toxic-lo: #c6ca6c; --map-b-toxic-mid: #b4ba52; --map-b-toxic-hi: #e0e1a2; --map-b-toxic-ink: #656819;
+  --map-b-crystal-lo: #c8c5e7; --map-b-crystal-mid: #b4b0e1; --map-b-crystal-hi: #e3e1f5; --map-b-crystal-peak: #8a83c8; --map-b-crystal-ink: #6158aa;
+  --map-b-fungal-lo: #cbaba2; --map-b-fungal-mid: #ba9188; --map-b-fungal-hi: #e3cec7; --map-b-fungal-ink: #74424c;
+  --map-b-xeno-lo: #8ecbc4; --map-b-xeno-mid: #6db8b2; --map-b-xeno-hi: #bae2dc; --map-b-xeno-ink: #1f6a66;
+  --map-b-paracausal-lo: #d6badf; --map-b-paracausal-mid: #c5a3d2; --map-b-paracausal-hi: #ecddf1; --map-b-paracausal-ink: #73388a;
+  --map-b-regolith-lo: #85817a; --map-b-regolith-mid: #aeaaa1; --map-b-regolith-hi: #d3d0c8; --map-b-regolith-peak: #f6f4f0; --map-b-regolith-ink: #4f4b44;
+  --map-b-maria-lo: #4c4b48; --map-b-maria-mid: #6c6b67; --map-b-maria-hi: #95938d; --map-b-maria-peak: #cfcdc8; --map-b-maria-ink: #2e2d2b;
+  --map-b-asteroid-lo: #5e4d3f; --map-b-asteroid-mid: #8a735e; --map-b-asteroid-hi: #b59f86; --map-b-asteroid-peak: #e8ddd0; --map-b-asteroid-ink: #3a2c20;
+}
+
+/* Стилі мапи (СТИЛЬ). Біоми тонуються з базових кольорів: --map-tone-sat множить насиченість,
+   --map-tone-light / --map-tone-ink — світлоту заливки / візерунка, --map-tone-amount — домішка --map-tone-tint. */
+.ss-mapstyle-parchment {
+  --map-sea-shallow: #e6d9b3; --map-sea-deep: #cbb98c; --map-lake: #e6d9b3; --map-coast: #6b4e2e; --map-river: #7a5c3a;
+  --map-grid: #6b4e2e55; --map-label-ink: #3a2814; --map-label-halo: #f6eed6; --map-label-water: #6b4e2e; --map-select: #9c2f1f;
+  --map-mtn-1: #efe2bd; --map-mtn-2: #dcc594; --map-mtn-3: #c3a473; --map-mtn-4: #a07f55; --map-mtn-5: #7a5a3a;
+  --map-faction-1: #8e2a1c; --map-faction-2: #2f4f6f; --map-faction-3: #5e3a6e; --map-faction-4: #a8701a;
+  --map-faction-5: #3d6b4a; --map-faction-6: #5a3416; --map-faction-7: #8a3a5e; --map-faction-8: #3b3b3b;
+  --map-tone-sat: 0.35; --map-tone-light: 1; --map-tone-ink: 0.9; --map-tone-tint: #cfae74; --map-tone-amount: 0.4;
+}
+.ss-mapstyle-atlas {
+  --map-sea-shallow: #e4edf0; --map-sea-deep: #bfd3db; --map-lake: #e4edf0; --map-coast: #4a6672; --map-river: #5b7f8c;
+  --map-grid: #4a667244; --map-label-ink: #2a3236; --map-label-halo: #ffffff; --map-label-water: #4a6672; --map-select: #c0392b;
+  --map-mtn-1: #f2f0e8; --map-mtn-2: #e0dacb; --map-mtn-3: #c9bfaa; --map-mtn-4: #a89c86; --map-mtn-5: #85796a;
+  --map-faction-1: #b04a3c; --map-faction-2: #3e6a9a; --map-faction-3: #7a5a92; --map-faction-4: #c08a3a;
+  --map-faction-5: #3f7d6a; --map-faction-6: #7a4a2a; --map-faction-7: #a0577e; --map-faction-8: #4f5b66;
+  --map-tone-sat: 0.45; --map-tone-light: 1.06; --map-tone-ink: 1; --map-tone-tint: #ffffff; --map-tone-amount: 0.15;
+}
+.ss-mapstyle-tactical {
+  --map-sea-shallow: #173a52; --map-sea-deep: #0c1d2e; --map-lake: #1d4561; --map-coast: #5fd3ea; --map-river: #4bc0dc;
+  --map-grid: #5fd3ea40; --map-label-ink: #e8f6f3; --map-label-halo: #0c1d2e; --map-label-water: #8fe0f0; --map-select: #ff5a4a;
+  --map-mtn-1: #3d5250; --map-mtn-2: #566a62; --map-mtn-3: #75877a; --map-mtn-4: #98a796; --map-mtn-5: #c4cebf;
+  --map-faction-1: #ff5a4a; --map-faction-2: #4aa8ff; --map-faction-3: #c07cff; --map-faction-4: #ffb340;
+  --map-faction-5: #3fe0b0; --map-faction-6: #ff8a3d; --map-faction-7: #ff6fb5; --map-faction-8: #b8c6d0;
+  --map-tone-sat: 0.55; --map-tone-light: 0.42; --map-tone-ink: 1.25; --map-tone-tint: #0f3a40; --map-tone-amount: 0.15;
+}
+.ss-mapstyle-rust {
+  --map-sea-shallow: #9ec2bb; --map-sea-deep: #5e8f8a; --map-lake: #9ec2bb; --map-coast: #2f4744; --map-river: #3f6b66;
+  --map-grid: #3a2a2266; --map-label-ink: #2a1a14; --map-label-halo: #f6e6d6; --map-label-water: #2f4744; --map-select: #1f6f8b;
+  --map-mtn-1: #f0d8c0; --map-mtn-2: #dcb08c; --map-mtn-3: #c48662; --map-mtn-4: #9e5e44; --map-mtn-5: #6e3a2c;
+  --map-faction-1: #1f6f8b; --map-faction-2: #2f4f2f; --map-faction-3: #4b2a6e; --map-faction-4: #d1a12a;
+  --map-faction-5: #0f7a6a; --map-faction-6: #5a1f12; --map-faction-7: #8a2a5a; --map-faction-8: #2a2a2a;
+  --map-tone-sat: 0.8; --map-tone-light: 0.95; --map-tone-ink: 0.9; --map-tone-tint: #c8643c; --map-tone-amount: 0.38;
+}
+
+/* Прості стилі: --map-flat-land — заливка суші без смуг і візерунків, --map-flat-biome — домішка
+   кольору біому, --map-flat-contour / --map-flat-sea-contour — ізолінії висот і глибин,
+   --map-coast-dash — пунктир уздовж берега, --map-font-* — шрифти підписів. */
+.ss-mapstyle-night {
+  --map-sea-shallow: #0b0f17; --map-sea-deep: #05070b; --map-lake: #0b0f17; --map-coast: #7c86c4; --map-river: #6d7fd0;
+  --map-coast-dash: #6f78b8; --map-grid: #7c86c41f; --map-label-ink: #e6e9f2; --map-label-halo: #05070b;
+  --map-label-water: #8d97d6; --map-select: #ff5a5a; --map-faction-ink: #8d9fd0;
+  --map-flat-land: #151a24; --map-flat-biome: 0.35; --map-flat-contour: #1f2633;
+  --map-faction-1: #3d5a8a; --map-faction-2: #2e5e5a; --map-faction-3: #5a4a8a; --map-faction-4: #7a6a3a;
+  --map-faction-5: #3a6e7a; --map-faction-6: #6a3a5a; --map-faction-7: #4a6a3a; --map-faction-8: #5a5f6e;
+  --map-tone-sat: 0.5; --map-tone-light: 0.35; --map-tone-ink: 0.5; --map-tone-tint: #151a24; --map-tone-amount: 0.3;
+  --map-font-serif: 'Share Tech Mono', monospace;
+}
+.ss-mapstyle-terminal {
+  --map-sea-shallow: #0d3a1c; --map-sea-deep: #0a2e16; --map-lake: #0d3a1c; --map-coast: #7ee89a; --map-river: #5fd07e;
+  --map-grid: #7ee89a2e; --map-label-ink: #b6f7c6; --map-label-halo: #0a2e16; --map-label-water: #7ee89a; --map-select: #ffd24a;
+  --map-flat-land: #1a5a2c; --map-flat-biome: 0; --map-flat-contour: #2a7040; --map-flat-sea-contour: #124424;
+  --map-faction-1: #7ee89a; --map-faction-2: #c8f56a; --map-faction-3: #4fd1c5; --map-faction-4: #e8e86a;
+  --map-faction-5: #3fb46a; --map-faction-6: #9af0d0; --map-faction-7: #6ac86a; --map-faction-8: #d0ffd8;
+  --map-tone-sat: 0.3; --map-tone-light: 0.6; --map-tone-ink: 0.8; --map-tone-tint: #1a5a2c; --map-tone-amount: 0.6;
+  --map-font-serif: 'Rajdhani', sans-serif; --map-label-upper: 1;
+}
+.ss-mapstyle-blueprint {
+  --map-sea-shallow: #16447a; --map-sea-deep: #123a6b; --map-lake: #16447a; --map-coast: #e8f1ff; --map-river: #bcd6ff;
+  --map-coast-dash: #9fc0ea; --map-grid: #e8f1ff30; --map-label-ink: #f2f7ff; --map-label-halo: #123a6b;
+  --map-label-water: #cfe2ff; --map-select: #ffcc33;
+  --map-flat-land: #1d4f8c; --map-flat-biome: 0; --map-flat-contour: #3a6aa6; --map-flat-sea-contour: #1a4277;
+  --map-faction-1: #ffffff; --map-faction-2: #ffd84a; --map-faction-3: #7fe0ff; --map-faction-4: #ff9a7a;
+  --map-faction-5: #b0ff9a; --map-faction-6: #e0b0ff; --map-faction-7: #ffc0e0; --map-faction-8: #c0d0e0;
+  --map-tone-sat: 0.2; --map-tone-light: 0.7; --map-tone-ink: 0.9; --map-tone-tint: #1d4f8c; --map-tone-amount: 0.6;
+  --map-font-serif: 'Share Tech Mono', monospace; --map-label-upper: 1;
+}
+
+/* Екранні стилі: --map-coast-width — товщина берега (px), --map-sea-stars — зорі по всій мапі (зараз не вжито),
+   --map-pixel — пікселізація растра (розмір блока), --map-noise — зерно (0..0.1),
+   --map-symbol-ink — колір значків у простих стилях (типово колір підписів). */
+.ss-mapstyle-radar {
+  --map-sea-shallow: #03070d; --map-sea-deep: #02050a; --map-lake: #03070d; --map-coast: #4fc3ff; --map-river: #2f8fd8;
+  --map-coast-width: 2; --map-grid: #4fc3ff3a; --map-label-ink: #9fe2ff; --map-label-halo: #02050a;
+  --map-label-water: #4fc3ff; --map-select: #ff5a4a; --map-faction-ink: #c8f0ff;
+  --map-flat-land: #050b14; --map-flat-biome: 0.12; --map-flat-contour: #0d2133;
+  --map-faction-1: #ff5a4a; --map-faction-2: #7cff6a; --map-faction-3: #4fc3ff; --map-faction-4: #ffd24a;
+  --map-faction-5: #ff8ad8; --map-faction-6: #9a8cff; --map-faction-7: #5affd2; --map-faction-8: #e0e8f0;
+  --map-tone-sat: 0.6; --map-tone-light: 0.5; --map-tone-ink: 1; --map-tone-tint: #050b14; --map-tone-amount: 0.4;
+  --map-font-serif: 'Share Tech Mono', monospace; --map-label-upper: 1;
+}
+.ss-mapstyle-dossier {
+  --map-sea-shallow: #0d0d0e; --map-sea-deep: #0a0a0b; --map-lake: #0d0d0e; --map-coast: #e27a6e; --map-river: #c8665c;
+  --map-coast-width: 2; --map-grid: #e27a6e26; --map-label-ink: #f08a7c; --map-label-halo: #0a0a0b;
+  --map-label-water: #8fa0ff; --map-select: #ffd24a; --map-faction-ink: #ffd0c8; --map-noise: 0.05;
+  --map-flat-land: #2b2b2d; --map-flat-biome: 0.15; --map-flat-contour: #353538;
+  --map-faction-1: #e8453a; --map-faction-2: #f2c22e; --map-faction-3: #7fd0e0; --map-faction-4: #9ed07a;
+  --map-faction-5: #8fa0ff; --map-faction-6: #f08a7c; --map-faction-7: #e0a050; --map-faction-8: #d0d0d0;
+  --map-tone-sat: 0.4; --map-tone-light: 0.5; --map-tone-ink: 1; --map-tone-tint: #2b2b2d; --map-tone-amount: 0.5;
+  --map-font-serif: 'Courier New', monospace; --map-label-upper: 1;
+}
+.ss-mapstyle-snapshot {
+  --map-sea-shallow: #86dca2; --map-sea-deep: #74cf93; --map-lake: #86dca2; --map-coast: #b4ffcc; --map-river: #8dffb0;
+  --map-coast-width: 2; --map-grid: #b4ffcc59; --map-label-ink: #2a1204; --map-label-halo: #ff9f5a;
+  --map-label-water: #0b3a1c; --map-select: #ff5a2a; --map-symbol-ink: #8dffb0; --map-faction-ink: #ffb27a; --map-noise: 0.06;
+  --map-flat-land: #061009; --map-flat-biome: 0.12; --map-flat-contour: #3fae66; --map-flat-sea-contour: #9ee8b6;
+  --map-faction-1: #ff9f5a; --map-faction-2: #ffd04a; --map-faction-3: #ff5a2a; --map-faction-4: #b4ffcc;
+  --map-faction-5: #ffb0d0; --map-faction-6: #e0ff6a; --map-faction-7: #6ae0ff; --map-faction-8: #ffffff;
+  --map-tone-sat: 0.4; --map-tone-light: 0.6; --map-tone-ink: 1; --map-tone-tint: #3fae66; --map-tone-amount: 0.5;
+  --map-font-serif: 'Rajdhani', sans-serif; --map-label-upper: 1;
+}
+.ss-mapstyle-console {
+  --map-sea-shallow: #07080c; --map-sea-deep: #05060a; --map-lake: #07080c; --map-coast: #f2f0a8; --map-river: #7fd0ff;
+  --map-grid: #c8e05ab0; --map-label-ink: #f6f2b0; --map-label-halo: #05060a; --map-label-water: #7fd0ff;
+  --map-select: #ff5a4a; --map-faction-ink: #ffffff; --map-pixel: 6; --map-noise: 0.03;
+  --map-flat-land: #d4cc4a; --map-flat-biome: 0.5; --map-flat-contour: #8f8826;
+  --map-faction-1: #ff7a5a; --map-faction-2: #7fd0ff; --map-faction-3: #d08aff; --map-faction-4: #7affa0;
+  --map-faction-5: #ffb04a; --map-faction-6: #ff8ad0; --map-faction-7: #f0f0f0; --map-faction-8: #4ae0d0;
+  --map-tone-sat: 0.8; --map-tone-light: 1.1; --map-tone-ink: 0.6; --map-tone-tint: #e8e070; --map-tone-amount: 0.3;
+  --map-font-serif: 'Pixelify Sans', monospace; --map-label-upper: 1;
+}
+.ss-mapstyle-graphite {
+  --map-sea-shallow: #262a33; --map-sea-deep: #22262e; --map-lake: #262a33; --map-coast: #5d6678; --map-river: #6c7a92;
+  --map-grid: #ffffff14; --map-label-ink: #ffffff; --map-label-halo: #262a33; --map-label-water: #c8cfdc;
+  --map-select: #e8453a; --map-faction-ink: #ffffff;
+  --map-flat-land: #4b5262; --map-flat-biome: 0.12; --map-flat-contour: #555d6e;
+  --map-faction-1: #e8453a; --map-faction-2: #f2c22e; --map-faction-3: #5aa0ff; --map-faction-4: #6ad08a;
+  --map-faction-5: #c07aff; --map-faction-6: #ff8a5a; --map-faction-7: #5ae0d0; --map-faction-8: #d0d4dc;
+  --map-tone-sat: 0.5; --map-tone-light: 0.8; --map-tone-ink: 1; --map-tone-tint: #4b5262; --map-tone-amount: 0.4;
+  --map-font-serif: 'Rajdhani', sans-serif; --map-label-upper: 1;
+}
+
+.ss-mapgen-wrap { display: flex; flex-direction: column; gap: 12px; }
+.ss-mapbar { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--panel-border); }
+.ss-mapbar .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ss-mapbar .lbl { font-size: 11px; letter-spacing: 1px; color: var(--text-dim); }
+.ss-mapbar .row .ss-input { flex: 1 1 240px; min-width: 0; }
+.ss-maplist { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.ss-maplist .card { display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--panel-sunken); border: 1px solid var(--panel-border); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.ss-maplist .card:hover { border-color: var(--accent-dim); }
+.ss-maplist .card.on { border-color: var(--accent); }
+.ss-maplist img, .ss-maplist .ph { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--panel-inset); }
+.ss-maplist .t { font-size: 12px; color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-maplist .d { font-size: 10px; color: var(--text-dimmer); }
+.ss-mapgen { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 16px; align-items: start; }
+.ss-mapgen-seed { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
+.ss-mapgen-seed .lbl { min-width: 52px; font-size: 11px; letter-spacing: 1px; color: var(--text-dim); }
+.ss-mapgen-seed .ss-input, .ss-mapgen-seed .ss-select { flex: 1; min-width: 0; }
+.ss-mapgen-seed:has(+ .ss-mapgen-seed) { border-bottom: none; padding-bottom: 0; }
+.ss-biome-group .gh { padding: 10px 14px 4px; font-size: 11px; letter-spacing: 2px; color: var(--text-dimmer); }
+.ss-biome { display: grid; grid-template-columns: minmax(0, 1fr) 72px 54px; gap: 8px; align-items: center; padding: 4px 14px; }
+.ss-biome .pick { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0; background: transparent; border: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ss-biome .sw { width: 40px; height: 24px; flex: none; display: block; border: 1px solid var(--panel-border); }
+.ss-biome .pick:hover .sw, .ss-biome.open .sw { border-color: var(--accent); }
+.ss-biome .nm { font-size: 11px; letter-spacing: 1px; line-height: 1.3; color: var(--text-dim); overflow-wrap: break-word; min-width: 0; }
+.ss-biome.on .nm, .ss-biome.open .nm { color: var(--text-bright); }
+.ss-biome input[type='range'] { width: 100%; accent-color: var(--accent); }
+.ss-mapgen .ss-biome .ss-input.num { width: 100%; min-width: 0; text-align: right; padding-left: 4px; padding-right: 6px; -moz-appearance: textfield; appearance: textfield; }
+.ss-biome .ss-input::-webkit-inner-spin-button, .ss-biome .ss-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.ss-mapgen-tabs { padding: 10px 14px; border-bottom: 1px solid var(--rule); }
+.ss-mapgen-tabs .ss-seg { display: flex; flex-wrap: wrap; row-gap: 6px; }
+.ss-mapgen-tabs .ss-seg button { flex: 1 1 auto; }
+.ss-mapgen-pad .ss-seg { display: flex; flex-wrap: wrap; row-gap: 6px; }
+.ss-mapgen-pad .ss-seg button { flex: 1 1 auto; }
+.ss-biome-ed, .ss-mapgen-pad { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; }
+.ss-biome-ed { margin: 2px 14px 8px; padding: 10px; background: var(--panel-inset); border: 1px solid var(--panel-border); }
+.ss-biome-ed .row, .ss-mapgen-pad .row { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.ss-biome-ed .row > :nth-child(2):last-child, .ss-mapgen-pad .row > :nth-child(2):last-child { grid-column: 2 / 4; }
+.ss-biome-ed .lbl, .ss-mapgen-pad .lbl { font-size: 11px; letter-spacing: 1px; color: var(--text-dim); }
+.ss-biome-ed .row .ss-input, .ss-biome-ed .row .ss-select, .ss-mapgen-pad .row .ss-select { width: 100%; min-width: 0; }
+.ss-mapgen-pad .row input[type='range'], .ss-biome-ed .row input[type='range'] { width: 100%; accent-color: var(--accent); }
+.ss-mapgen-pad .v, .ss-biome-ed .v { font-size: 12px; color: var(--text-bright); min-width: 28px; text-align: right; }
+.ss-mapgen .colors { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.ss-colorf { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: 1px; color: var(--text-dim); cursor: pointer; }
+.ss-colorf input[type='color'], .ss-faction input[type='color'] { width: 34px; height: 24px; padding: 0 2px; flex: none; background: var(--input-bg); border: 1px solid var(--input-border); cursor: pointer; }
+.ss-colorf input[type='checkbox'] { width: 16px; height: 16px; margin: 4px 9px; accent-color: var(--accent); flex: none; }
+.ss-mapgen-pad .row.chk { grid-template-columns: max-content minmax(0, 1fr); }
+.ss-mapgen-pad .row.chk > .ss-colorf { min-width: 118px; }
+.ss-mapgen .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ss-mapgen-foot { padding: 6px 14px 12px; }
+.ss-mapgen-foot .btn-ghost { width: 100%; }
+.ss-faction-list { display: flex; flex-direction: column; }
+.ss-faction { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px; align-items: center; padding: 6px 14px; border-left: 2px solid transparent; }
+.ss-faction .acts { grid-column: 2; justify-content: flex-end; }
+.ss-faction.on { border-left-color: var(--accent); background: var(--panel-inset); }
+.ss-faction .ss-input { width: 100%; min-width: 0; }
+.ss-faction .btn, .ss-faction .btn-ghost, .ss-faction .btn-danger { height: 26px; padding: 0 8px; }
+.ss-label-list { display: flex; flex-direction: column; padding: 4px 0 10px; max-height: 420px; overflow-y: auto; }
+.ss-label-list .it { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 8px; padding: 6px 14px; background: transparent; border: none; border-left: 2px solid transparent; color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.ss-label-list .it:hover { background: var(--panel-inset); }
+.ss-label-list .it.on { border-left-color: var(--accent); background: var(--panel-inset); color: var(--text-bright); }
+.ss-label-list .k { font-size: 10px; letter-spacing: 1px; color: var(--text-dimmer); align-self: center; }
+.ss-label-list .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-mapgen-view canvas.tool { cursor: crosshair; touch-action: none; }
+.ss-biome-group:last-child { padding-bottom: 10px; }
+.ss-mapgen > .ss-panel:last-child { position: sticky; top: 16px; }
+.ss-mapgen-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 10px 0; }
+.ss-mapgen-tools .btn { margin-left: auto; }
+.ss-mapgen-view { padding: 10px; }
+.ss-mapgen-view canvas { display: block; width: 100%; height: auto; transition: opacity 0.15s; }
+.ss-mapgen-view.busy canvas { opacity: 0.6; }
+@media (max-width: 1000px) {
+  .ss-mapgen { grid-template-columns: minmax(0, 1fr); }
+  .ss-mapgen > .ss-panel:last-child { order: -1; position: static; }
+}

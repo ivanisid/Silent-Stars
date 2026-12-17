@@ -743,6 +743,40 @@ export const api = {
     return { ok: true };
   },
 
+  // Мапи континентів (ГМ-панель → МАПИ), таблиця gm_maps: дані для редагування + прев'ю.
+  listGmMaps: async () => {
+    const { data, error } = await supabase.from('gm_maps').select('id, title, preview, updated_at').order('updated_at', { ascending: false });
+    if (error) throw new Error(error.message);
+    return (data || []).map((m) => ({ id: m.id, title: m.title, preview: m.preview, updatedAt: m.updated_at }));
+  },
+
+  getGmMap: async (id) => {
+    const { data, error } = await supabase.from('gm_maps').select('id, title, data, updated_at').eq('id', id).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) throw new Error('Мапу не знайдено. Можливо, її видалили.');
+    return { id: data.id, title: data.title, data: data.data, updatedAt: data.updated_at };
+  },
+
+  // Створити (id null) або перезаписати мапу. Повертає { id, updatedAt }.
+  saveGmMap: async ({ id, title, data, preview }) => {
+    const row = { title: String(title || '').trim(), data, preview: preview || null };
+    if (!row.title) throw new Error('Вкажіть назву мапи.');
+    const q = id
+      ? supabase.from('gm_maps').update(row).eq('id', id).select('id, updated_at')
+      : supabase.from('gm_maps').insert(row).select('id, updated_at');
+    const { data: out, error } = await q;
+    if (error) throw new Error(error.message);
+    if (!out || out.length === 0) throw new Error('Мапу не збережено: її видалили або немає доступу.');
+    return { id: out[0].id, updatedAt: out[0].updated_at };
+  },
+
+  deleteGmMap: async (id) => {
+    const { data, error } = await supabase.from('gm_maps').delete().eq('id', id).select('id');
+    if (error) throw new Error(error.message);
+    if (!data || data.length === 0) throw new Error('Мапу не видалено. Оновіть сторінку.');
+    return { ok: true };
+  },
+
   // Картинка документа в сховище chronicle: <uid>/<випадкове ім'я>.<розширення>. Повертає шлях.
   uploadGmDocImage: async (file, userId) => {
     const ext = ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' })[file.type];
