@@ -41,7 +41,8 @@ export const CITY_LOOKS = [
 ];
 export const lookOf = (id) => CITY_LOOKS.find((l) => l.id === id) || CITY_LOOKS[0];
 
-export const CITY_DEFAULTS = { type: 'modern', size: 3, density: 70, water: 'river', walls: true, port: true };
+export const CITY_DEFAULTS = { type: 'modern', size: 3, density: 70, water: 'river', walls: true, port: 1 };
+export const MAX_PORTS = 2;
 
 const CS = 4; // клітинка рельєфу й щільності
 const GW = W / CS;
@@ -245,9 +246,12 @@ export function generateCity(opts) {
     return Math.atan2(sy, sx) / 2 + P.noise * fbm(nA, x * 0.003, y * 0.003, 3);
   };
 
-  // Космопорт: прямокутник на суші біля краю міста, повернутий за полем напрямків.
-  let port = null;
-  if (o.type === 'modern' && o.port) {
+  // Космопорти (0–2): прямокутники на суші біля краю міста, повернуті за полем напрямків,
+  // далеко один від одного.
+  const ports = [];
+  const nPorts = o.type === 'modern' ? clamp(Math.round(Number(o.port) || 0), 0, MAX_PORTS) : 0;
+  for (let n = 0; n < nPorts; n++) {
+    let port = null;
     for (let k = 0; k < 120 && !port; k++) {
       const a = r() * Math.PI * 2;
       const d = R * (k < 40 ? 0.7 + r() * 0.35 : 0.2 + r() * 0.9);
@@ -257,6 +261,7 @@ export function generateCity(opts) {
       const sc = k < 80 ? 1 : 0.7;
       const pw = (150 + size * 18) * sc;
       const ph = (110 + size * 14) * sc;
+      if (ports.some((q) => Math.hypot(q.x - px, q.y - py) < (q.w + pw) * (k < 80 ? 1.2 : 0.75))) continue;
       const ux = Math.cos(ang);
       const uy = Math.sin(ang);
       const poly = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([s, t]) => [px + ux * s * pw / 2 - uy * t * ph / 2, py + uy * s * pw / 2 + ux * t * ph / 2]);
@@ -265,13 +270,13 @@ export function generateCity(opts) {
       for (let s = -1; s <= 1 && dry; s += 0.25) for (let t = -1; t <= 1 && dry; t += 0.25) if (isWet(px + ux * s * pw / 2 - uy * t * ph / 2, py + uy * s * pw / 2 + ux * t * ph / 2)) dry = false;
       if (dry) port = { x: px, y: py, ux, uy, w: pw, h: ph, poly };
     }
+    if (port) ports.push(port);
   }
-  const inPort = (x, y, m = 0) => {
-    if (!port) return false;
+  const inPort = (x, y, m = 0) => ports.some((port) => {
     const dx = x - port.x;
     const dy = y - port.y;
     return Math.abs(dx * port.ux + dy * port.uy) < port.w / 2 + m && Math.abs(-dx * port.uy + dy * port.ux) < port.h / 2 + m;
-  };
+  });
 
   // Площа в центрі.
   const plazaR = o.type === 'old' ? 22 + size * 3 : 30 + size * 4;
@@ -623,7 +628,7 @@ export function generateCity(opts) {
 
   // Майданчики космопорту.
   const pads = [];
-  if (port) {
+  for (const port of ports) {
     const pr = 15 + size * 1.5;
     const nx = Math.max(1, Math.floor((port.w - 20) / (pr * 2.8)));
     const ny = Math.max(1, Math.floor((port.h - 40) / (pr * 2.8)));
@@ -638,7 +643,7 @@ export function generateCity(opts) {
     }
   }
 
-  return { W, H, type: o.type, cx, cy, R, elev, wet, dens, river, roads, bridges, buildings, parks, trees, wall, gates, port, pads, plaza: { ...plaza, r: plazaR } };
+  return { W, H, type: o.type, cx, cy, R, elev, wet, dens, river, roads, bridges, buildings, parks, trees, wall, gates, ports, pads, plaza: { ...plaza, r: plazaR } };
 }
 
 function segCross(a, b, c, d) {
@@ -824,9 +829,9 @@ export function drawCity(ctx, c, pal) {
   }
 
   // Космопорт: поле, пунктирна межа, майданчики з літерами.
-  if (c.port) {
+  if (c.ports.length) {
     ctx.beginPath();
-    polyPath(ctx, c.port.poly);
+    for (const p of c.ports) polyPath(ctx, p.poly);
     ctx.fillStyle = pal.port;
     ctx.fill();
   }
@@ -900,7 +905,7 @@ export function drawCity(ctx, c, pal) {
     ctx.fillRect(c.plaza.x - s, c.plaza.y - s, s * 2, s * 2);
   }
 
-  if (c.port) {
+  if (c.ports.length) {
     ctx.save();
     ctx.setLineDash([8, 5]);
     ctx.lineWidth = 2;
@@ -910,7 +915,7 @@ export function drawCity(ctx, c, pal) {
       ctx.shadowBlur = glow;
     }
     ctx.beginPath();
-    polyPath(ctx, c.port.poly);
+    for (const p of c.ports) polyPath(ctx, p.poly);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.lineWidth = 1.5;
@@ -925,15 +930,16 @@ export function drawCity(ctx, c, pal) {
       ctx.fillText(LETTERS[k % LETTERS.length], x, y);
     });
     // Термінал уздовж одного боку.
-    const p = c.port;
-    const tw = p.w * 0.7;
-    const th = 14;
-    const tx = p.x + p.uy * (p.h / 2 - th / 2 - 6);
-    const ty = p.y - p.ux * (p.h / 2 - th / 2 - 6);
-    ctx.translate(tx, ty);
-    ctx.rotate(Math.atan2(p.uy, p.ux));
     ctx.fillStyle = pal.building2 || pal.building;
-    ctx.fillRect(-tw / 2, -th / 2, tw, th);
+    for (const p of c.ports) {
+      const tw = p.w * 0.7;
+      const th = 14;
+      ctx.save();
+      ctx.translate(p.x + p.uy * (p.h / 2 - th / 2 - 6), p.y - p.ux * (p.h / 2 - th / 2 - 6));
+      ctx.rotate(Math.atan2(p.uy, p.ux));
+      ctx.fillRect(-tw / 2, -th / 2, tw, th);
+      ctx.restore();
+    }
     ctx.restore();
   }
 

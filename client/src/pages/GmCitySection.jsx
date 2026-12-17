@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { Msg, Panel, useConfirm } from '../components/kit.jsx';
-import { CITY_DEFAULTS, CITY_LOOKS, CITY_TYPES, CITY_WATER, H, W, drawCity, generateCity, lookOf } from '../mapgen/city.js';
+import { CITY_DEFAULTS, CITY_LOOKS, CITY_TYPES, CITY_WATER, H, MAX_PORTS, W, drawCity, generateCity, lookOf } from '../mapgen/city.js';
 import { ColorField, MapsBar } from './gmmap/panels.jsx';
 
 // ГМ-панель → МІСТА: генератор мап міст (план згори). Місто відтворюється з seed і
@@ -32,6 +32,8 @@ function fromData(d) {
   if (d.water == null && typeof d.river === 'boolean') s.water = d.river ? 'river' : 'none';
   if (!CITY_TYPES.some((t) => t.id === s.type)) s.type = CITY_DEFAULTS.type;
   if (!CITY_WATER.some((w) => w.id === s.water)) s.water = CITY_DEFAULTS.water;
+  if (typeof s.port === 'boolean') s.port = s.port ? 1 : 0;
+  s.port = Math.min(MAX_PORTS, Math.max(0, Math.round(Number(s.port) || 0)));
   s.look = lookOf(s.look).id;
   if (!s.colors || typeof s.colors !== 'object') s.colors = {};
   return s;
@@ -441,7 +443,15 @@ export default function GmCitySection() {
                 </select>
               </Field>
               {state.type === 'old' && <Check label="МУРИ" checked={state.walls} onChange={(v) => set({ walls: v })} />}
-              {state.type === 'modern' && <Check label="КОСМОПОРТ" checked={state.port} onChange={(v) => set({ port: v })} />}
+              {state.type === 'modern' && (
+                <Field label="КОСМОПОРТИ">
+                  <div className="ss-seg sm">
+                    {Array.from({ length: MAX_PORTS + 1 }, (_, n) => (
+                      <button key={n} type="button" className={state.port === n ? 'on' : ''} onClick={() => set({ port: n })}>{n}</button>
+                    ))}
+                  </div>
+                </Field>
+              )}
             </div>
           )}
 
