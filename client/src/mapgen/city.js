@@ -83,7 +83,8 @@ function bilinear(field, x, y) {
   return (field[k] * (1 - fx) + field[k + 1] * fx) * (1 - fy) + (field[k + GW] * (1 - fx) + field[k + GW + 1] * fx) * fy;
 }
 
-// Просторовий хеш точок доріг: родина 0/1 (уздовж/поперек), рівень 0 головні / 1 вулиці.
+// Просторовий хеш точок доріг: тег (родина 0/1 уздовж/поперек + рівень·2; 4 — каркас магістралей),
+// напрямок дороги в точці (dx, dy) і номер дороги.
 class Hash {
   constructor(cell) {
     this.cell = cell;
@@ -92,32 +93,50 @@ class Hash {
   key(i, j) {
     return i * 4096 + j;
   }
-  add(x, y, tag) {
+  add(x, y, tag, dx = 0, dy = 0, id = -1) {
     const k = this.key(Math.floor(x / this.cell), Math.floor(y / this.cell));
     let a = this.map.get(k);
     if (!a) this.map.set(k, (a = []));
-    a.push(x, y, tag);
+    a.push(x, y, tag, dx, dy, id);
   }
+  // Перший знайдений сусід у радіусі r, для якого test(tag, dx, dy, id) істинний.
   near(x, y, r, test) {
+    return this.nearest(x, y, r, test, true) !== null;
+  }
+  nearest(x, y, r, test, any = false) {
     const c = this.cell;
     const i0 = Math.floor((x - r) / c);
     const i1 = Math.floor((x + r) / c);
     const j0 = Math.floor((y - r) / c);
     const j1 = Math.floor((y + r) / c);
-    const r2 = r * r;
+    let best = null;
+    let bd = r * r;
     for (let i = i0; i <= i1; i++) {
       for (let j = j0; j <= j1; j++) {
         const a = this.map.get(this.key(i, j));
         if (!a) continue;
-        for (let k = 0; k < a.length; k += 3) {
+        for (let k = 0; k < a.length; k += 6) {
           const dx = a[k] - x;
           const dy = a[k + 1] - y;
-          if (dx * dx + dy * dy < r2 && test(a[k + 2])) return true;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < bd && test(a[k + 2], a[k + 3], a[k + 4], a[k + 5], dx, dy)) {
+            if (any) return [a[k], a[k + 1], a[k + 5]];
+            bd = d2;
+            best = [a[k], a[k + 1], a[k + 5]];
+          }
         }
       }
     }
-    return false;
+    return best;
   }
+}
+
+// Напрямок полілінії в точці i (одиничний вектор).
+function dirAt(pts, i) {
+  const a = pts[Math.max(0, i - 1)];
+  const b = pts[Math.min(pts.length - 1, i + 1)];
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  return [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
 }
 
 // ---------------- генерація ----------------
@@ -140,6 +159,47 @@ export function generateCity(opts) {
   const R = 230 + size * 85;
   const cx = W / 2 + (r() - 0.5) * 120;
   const cy = H / 2 + (r() - 0.5) * 90;
+  // Схема магістралей — своя для кожного міста (seed): сітка, одне чи два кільця, дуга,
+  // промені від центру, головна вісь; у старого — радіальне, органічне або вздовж головної вулиці.
+  const rL = rng(seed + 7);
+  const pick = (list) => {
+    let x = rL() * list.reduce((t, [, w]) => t + w, 0);
+    for (const [id, w] of list) if ((x -= w) < 0) return id;
+    return list[0][0];
+  };
+  const layout = o.type === 'modern'
+    ? pick([['grid', 2], ['ring', 2], ['rings', 1.2], ['arc', 1.5], ['spokes', 1.5], ['axis', 1.8]])
+    : pick([['radial', 3], ['organic', 3], ['linear', 2]]);
+  const LAYOUT = {
+    grid: { radial: 0.05, grids: [3, 6] },
+    ring: { radial: 0.3, grids: [3, 5] },
+    rings: { radial: 0.35, grids: [4, 6] },
+    arc: { radial: 0.25, grids: [3, 6] },
+    spokes: { radial: 0.7, grids: [2, 4] },
+    axis: { radial: 0.1, grids: [2, 4] },
+    radial: { radial: 0.8, grids: [1, 2], noise: 0.8 },
+    organic: { radial: 0.2, grids: [2, 4], noise: 1.25 },
+    linear: { radial: 0.1, grids: [2, 3], noise: 0.7 },
+  }[layout];
+  const radialK = LAYOUT.radial * (0.8 + rL() * 0.4);
+  const gridsN = LAYOUT.grids[0] + Math.floor(rL() * (LAYOUT.grids[1] - LAYOUT.grids[0] + 1));
+  const noiseK = LAYOUT.noise ?? P.noise;
+  // Обрис міста: витягнутий еліпс під своїм кутом, іноді з районом-супутником.
+  const a0 = rL() * Math.PI * 2;
+  const stretch = layout === 'linear' || layout === 'axis' ? 1.3 + rL() * 0.5 : 1 + rL() * 0.45;
+  const fu = [Math.cos(a0), Math.sin(a0)];
+  const footD = (x, y) => {
+    const dx = x - cx;
+    const dy = y - cy;
+    const u = (dx * fu[0] + dy * fu[1]) / stretch;
+    const v = (-dx * fu[1] + dy * fu[0]) * Math.sqrt(stretch);
+    return Math.hypot(u, v) / R;
+  };
+  const lobeA = rL() * Math.PI * 2;
+  const lobe = rL() < 0.35 ? { x: cx + Math.cos(lobeA) * R * (0.85 + rL() * 0.25), y: cy + Math.sin(lobeA) * R * (0.85 + rL() * 0.25), r: R * (0.4 + rL() * 0.15) } : null;
+  // Радіус обрису в напрямку a (для мурів).
+  const footR = (a) => 1 / Math.hypot(Math.cos(a - a0) / stretch, Math.sin(a - a0) * Math.sqrt(stretch));
+  const wallK = 0.42 + rL() * 0.16;
 
   // 1. Рельєф і вода. wet > 0 — вода (значення — «глибина» для плавного берега).
   const elev = new Float32Array(GW * GH);
@@ -200,7 +260,8 @@ export function generateCity(opts) {
       const y = (j + 0.5) * CS;
       const k = j * GW + i;
       if (wet[k] > 0) continue;
-      const d = Math.hypot(x - cx, y - cy) / R;
+      let d = footD(x, y);
+      if (lobe) d = Math.min(d, (Math.hypot(x - lobe.x, y - lobe.y) / lobe.r) * 0.55 + 0.25);
       const v = 1.15 - d * (1.25 - dens0 * 0.45) + 0.35 * fbm(nD, x * 0.004, y * 0.004, 4);
       dens[k] = clamp(v, 0, 1);
     }
@@ -210,7 +271,7 @@ export function generateCity(opts) {
   // 3. Поле напрямків: центри «сіток» районів з власним кутом.
   const grids = [];
   const baseAng = r() * Math.PI;
-  for (let k = 0; k < P.grids; k++) {
+  for (let k = 0; k < gridsN; k++) {
     const a = r() * Math.PI * 2;
     const d = k === 0 ? 0 : R * (0.35 + r() * 0.6);
     grids.push({ x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d, ang: baseAng + (k === 0 ? 0 : (r() - 0.5) * 1.4), s: R * (0.35 + r() * 0.25) });
@@ -229,7 +290,7 @@ export function generateCity(opts) {
     const dx = x - cx;
     const dy = y - cy;
     const dr = Math.hypot(dx, dy) / R;
-    const wr = P.radial * Math.exp(-dr * dr * 2.2);
+    const wr = radialK * Math.exp(-dr * dr * 2.2);
     const ar = Math.atan2(dy, dx);
     sx += Math.cos(2 * ar) * wr;
     sy += Math.sin(2 * ar) * wr;
@@ -244,7 +305,7 @@ export function generateCity(opts) {
       sy += Math.sin(2 * ac) * near * 1.2;
     }
     if (sx === 0 && sy === 0) sx = 1;
-    return Math.atan2(sy, sx) / 2 + P.noise * fbm(nA, x * 0.003, y * 0.003, 3);
+    return Math.atan2(sy, sx) / 2 + noiseK * fbm(nA, x * 0.003, y * 0.003, 3);
   };
 
   // Космопорти (0–2): прямокутники на суші біля краю міста, повернуті за полем напрямків,
@@ -292,7 +353,7 @@ export function generateCity(opts) {
     const n = 90;
     for (let k = 0; k < n; k++) {
       const a = (k / n) * Math.PI * 2;
-      const rr = R * 0.5 * (1 + 0.16 * fbm(nP, Math.cos(a) * 1.3 + 5, Math.sin(a) * 1.3 + 5, 3));
+      const rr = R * wallK * footR(a) * (1 + 0.16 * fbm(nP, Math.cos(a) * 1.3 + 5, Math.sin(a) * 1.3 + 5, 3));
       wall.push([plaza.x + Math.cos(a) * rr, plaza.y + Math.sin(a) * rr]);
     }
   }
@@ -310,7 +371,7 @@ export function generateCity(opts) {
     if (x < rad || y < rad || x > W - rad || y > H - rad) continue;
     if (isWet(x, y) || densAt(x, y) < 0.3 || inPort(x, y, rad + 10) || inPlaza(x, y, rad + 20)) continue;
     if (zones.some((z) => Math.hypot(z.x - x, z.y - y) < z.r + rad + 40)) continue;
-    if (wall && Math.abs(Math.hypot(x - plaza.x, y - plaza.y) - R * 0.5) < rad + 10) continue;
+    if (wall && wall.some((q) => Math.hypot(q[0] - x, q[1] - y) < rad + 10)) continue;
     const z = { x, y, r: rad, ph: r2() * 6.28, ph2: r2() * 6.28 };
     // Увесь парк — на суші.
     let dry = true;
@@ -334,8 +395,14 @@ export function generateCity(opts) {
 
   // 4. Дороги.
   const hash = new Hash(16);
-  const roads = []; // { pts, level, bridges: [[i0, i1]] }
+  const roads = []; // { pts, level, fam }
   const STEP = 4;
+  // Мости: не ближче за minBridge один від одного.
+  const bridgeAt = [];
+  const minBridge = R * 0.3;
+  const bridgeNear = (x, y) => bridgeAt.some((q) => Math.hypot(q[0] - x, q[1] - y) < minBridge);
+  // Паралельна дорога поруч (|cos| > 0.9) — нова дорога тут не потрібна.
+  const parallelNear = (x, y, dx, dy, r, tags) => hash.near(x, y, r, (t, ex, ey) => tags(t) && Math.abs(ex * dx + ey * dy) > 0.9);
 
   const trace = (sx, sy, fam, level, sep) => {
     const out = [];
@@ -347,6 +414,7 @@ export function generateCity(opts) {
       let dy = Math.sin(a) * dirSign;
       const pts = [];
       let wetRun = 0;
+      let wetFrom = null;
       for (let n = 0; n < 900; n++) {
         // Над водою — прямо (міст), без повороту за полем.
         a = wetRun ? Math.atan2(dy, dx) : angAt(x, y) + (fam ? Math.PI / 2 : 0);
@@ -371,10 +439,18 @@ export function generateCity(opts) {
         if (inPort(x, y, 6) || inPlaza(x, y, level ? 2 : -plazaR * 0.4)) break;
         if (level === 1 && inZone(x, y, 3)) break;
         if (isWet(x, y)) {
+          if (!wetRun && (level === 1 || bridgeNear(x, y))) break;
+          if (!wetRun) wetFrom = [x, y];
           wetRun += STEP;
           if (level === 1 || o.water !== 'river' || wetRun > riverW * 1.8) break;
-        } else wetRun = 0;
+        } else {
+          if (wetRun && wetFrom) bridgeAt.push([(wetFrom[0] + x) / 2, (wetFrom[1] + y) / 2]);
+          wetRun = 0;
+        }
         if (hash.near(x, y, sepHere * 0.5, (t) => t === fam + level * 2)) break;
+        // Не дублювати сусідню паралельну дорогу.
+        if (level === 0 && parallelNear(x, y, dx, dy, P.mainSep * 0.4, (t) => t === 0 || t === 1 || t === 4)) break;
+        if (level === 1 && parallelNear(x, y, dx, dy, P.streetSep * 0.45, () => true)) break;
         pts.push([x, y]);
       }
       // Обрізаємо хвіст у воді (міст, що нікуди не веде).
@@ -387,33 +463,92 @@ export function generateCity(opts) {
   };
 
   const addRoad = (pts, fam, level) => {
-    for (const q of pts) hash.add(q[0], q[1], fam + level * 2);
+    const tag = fam === 2 ? 4 : fam + level * 2;
+    pts.forEach((q, i) => {
+      const [dx, dy] = dirAt(pts, i);
+      hash.add(q[0], q[1], tag, dx, dy);
+    });
     roads.push({ pts, level, fam });
   };
 
-  // Кільцеві магістралі сучасного міста.
-  if (o.type === 'modern') {
-    for (const k of [0.42, 0.85]) {
-      if (k > 0.6 && size < 2) continue;
-      const pts = [];
-      for (let q = 0; q <= 200; q++) {
-        const a = (q / 200) * Math.PI * 2;
-        const rr = R * k * (1 + 0.12 * fbm(nP, Math.cos(a) * 1.5 + k * 9, Math.sin(a) * 1.5, 3));
-        const x = plaza.x + Math.cos(a) * rr * 1.1;
-        const y = plaza.y + Math.sin(a) * rr * 0.92;
-        if (isWet(x, y) && o.water !== 'river') {
-          if (pts.length > 3) roads.push({ pts: pts.splice(0), level: 0, fam: 2 });
-          else pts.length = 0;
-          continue;
-        }
-        if (inPort(x, y, 8)) {
-          if (pts.length > 3) roads.push({ pts: pts.splice(0), level: 0, fam: 2 });
-          else pts.length = 0;
-          continue;
-        }
-        pts.push([x, y]);
+  // Каркас магістралей за схемою міста. Лінія рветься на воді (крім мосту через ріку),
+  // біля космопорту й за краєм мапи.
+  const addSkeleton = (line) => {
+    let cur = [];
+    let wetFrom = null;
+    const flush = () => {
+      while (cur.length && isWet(cur[cur.length - 1][0], cur[cur.length - 1][1])) cur.pop();
+      if (cur.length > 6) addRoad(cur, 2, 0);
+      cur = [];
+    };
+    for (const [x, y] of line) {
+      const out = x < -10 || y < -10 || x > W + 10 || y > H + 10;
+      const wet = !out && isWet(x, y);
+      if (out || inPort(x, y, 8) || inPlaza(x, y, -plazaR * 0.3) || (wet && o.water !== 'river')) {
+        flush();
+        continue;
       }
-      if (pts.length > 3) roads.push({ pts, level: 0, fam: 2 });
+      if (wet && !wetFrom) {
+        if (bridgeNear(x, y)) {
+          flush();
+          continue;
+        }
+        wetFrom = [x, y];
+      }
+      if (!wet && wetFrom) {
+        bridgeAt.push([(wetFrom[0] + x) / 2, (wetFrom[1] + y) / 2]);
+        wetFrom = null;
+      }
+      cur.push([x, y]);
+    }
+    flush();
+  };
+  const ringLine = (k, a0 = 0, span = Math.PI * 2) => {
+    const pts = [];
+    const ex = 0.85 + rL() * 0.3;
+    const ph = rL() * 9;
+    const n = Math.ceil((span * R * k) / STEP);
+    for (let q = 0; q <= n; q++) {
+      const a = a0 + (q / n) * span;
+      const rr = R * k * (1 + 0.12 * fbm(nP, Math.cos(a) * 1.5 + ph, Math.sin(a) * 1.5, 3));
+      pts.push([plaza.x + Math.cos(a) * rr * ex, plaza.y + Math.sin(a) * rr / ex]);
+    }
+    return pts;
+  };
+  // Майже пряма лінія від точки (x, y) під кутом ang на довжину len, з легким вигином.
+  const straightLine = (x, y, ang, len) => {
+    const pts = [];
+    const ph = rL() * 50;
+    const ux = Math.cos(ang);
+    const uy = Math.sin(ang);
+    for (let t = 0; t <= len; t += STEP) {
+      const w = 25 * fbm(nA, t * 0.003 + ph, 1.3, 2);
+      pts.push([x + ux * t - uy * w, y + uy * t + ux * w]);
+    }
+    return pts;
+  };
+  if (layout === 'ring') addSkeleton(ringLine(0.45 + rL() * 0.3));
+  if (layout === 'rings') {
+    addSkeleton(ringLine(0.35 + rL() * 0.12));
+    if (size >= 2) addSkeleton(ringLine(0.75 + rL() * 0.2));
+  }
+  if (layout === 'arc') addSkeleton(ringLine(0.4 + rL() * 0.35, a0, Math.PI * (0.7 + rL() * 0.6)));
+  if (layout === 'spokes' || (layout === 'radial' && rL() < 0.6)) {
+    const n = 4 + Math.floor(rL() * 4);
+    for (let k = 0; k < n; k++) {
+      const a = a0 + (k / n) * Math.PI * 2 + (rL() - 0.5) * 0.4;
+      addSkeleton(straightLine(plaza.x + Math.cos(a) * plazaR, plaza.y + Math.sin(a) * plazaR, a, R * (0.9 + rL() * 0.3)));
+    }
+  }
+  if (layout === 'axis' || layout === 'linear') {
+    const n = layout === 'axis' && rL() < 0.5 ? 2 : 1;
+    for (let k = 0; k < n; k++) {
+      const a = (n === 2 && k === 1 ? a0 + Math.PI / 2 + (rL() - 0.5) * 0.5 : a0);
+      // Вісь повз центр, а не крізь площу.
+      const off = plazaR * 1.6 * (rL() < 0.5 ? 1 : -1);
+      const sx = plaza.x - Math.sin(a) * off - Math.cos(a) * R * 1.3;
+      const sy = plaza.y + Math.cos(a) * off - Math.sin(a) * R * 1.3;
+      addSkeleton(straightLine(sx, sy, a, R * 2.6));
     }
   }
 
@@ -458,6 +593,86 @@ export function generateCity(opts) {
   };
   runLevel(0, P.mainSep);
   runLevel(1, P.streetSep);
+
+  // Дочистка доріг: вулиця, що не дійшла до сусідньої, дотягується до неї (Т-перехрестя);
+  // короткі тупики обрізаються до останнього перехрестя; лінії згладжуються.
+  const anchored = (x, y) => x < 6 || y < 6 || x > W - 6 || y > H - 6 || inPlaza(x, y, 8) || inPort(x, y, 10)
+    || inZone(x, y, 8) || isWet(x + 8, y) || isWet(x - 8, y) || isWet(x, y + 8) || isWet(x, y - 8) || isWet(x, y);
+  const indexRoads = () => {
+    const h = new Hash(12);
+    roads.forEach((rd, id) => rd.pts.forEach((q) => h.add(q[0], q[1], rd.level, 0, 0, id)));
+    return h;
+  };
+  let h2 = indexRoads();
+  roads.forEach((rd, id) => {
+    const pts = rd.pts;
+    if (pts.length < 3) return;
+    const reach = rd.level ? P.streetSep * 1.4 : P.mainSep * 0.45;
+    for (const end of [0, 1]) {
+      const e = end ? pts[pts.length - 1] : pts[0];
+      const back = end ? pts[Math.max(0, pts.length - 4)] : pts[Math.min(pts.length - 1, 3)];
+      let dx = e[0] - back[0];
+      let dy = e[1] - back[1];
+      const L = Math.hypot(dx, dy) || 1;
+      dx /= L;
+      dy /= L;
+      if (h2.near(e[0], e[1], 4.5, (t, a, b, other) => other !== id)) continue;
+      const hit = h2.nearest(e[0], e[1], reach, (t, a, b, other, vx, vy) => {
+        if (other === id) return false;
+        const vl = Math.hypot(vx, vy) || 1;
+        return (vx * dx + vy * dy) / vl > 0.64;
+      });
+      if (!hit) continue;
+      const gap = Math.hypot(hit[0] - e[0], hit[1] - e[1]);
+      const n = Math.max(1, Math.round(gap / STEP));
+      const add = [];
+      let ok = true;
+      for (let k = 1; k <= n; k++) {
+        const x = e[0] + ((hit[0] - e[0]) * k) / n;
+        const y = e[1] + ((hit[1] - e[1]) * k) / n;
+        if (isWet(x, y) || inPort(x, y, 2) || inPlaza(x, y, -2) || (rd.level && inZone(x, y))) {
+          ok = false;
+          break;
+        }
+        add.push([x, y]);
+      }
+      if (!ok) continue;
+      if (end) pts.push(...add);
+      else pts.unshift(...add.reverse());
+    }
+  });
+  h2 = indexRoads();
+  for (let id = 0; id < roads.length; id++) {
+    const rd = roads[id];
+    const pts = rd.pts;
+    const junc = pts.map((q) => h2.near(q[0], q[1], 4.5, (t, a, b, other) => other !== id));
+    const first = junc.indexOf(true);
+    if (first < 0) {
+      // Без жодного перехрестя: коротку вулицю прибираємо.
+      if (rd.level && pts.length * STEP < P.streetSep * 2.5) rd.pts = [];
+      continue;
+    }
+    const last = junc.lastIndexOf(true);
+    const limit = (q) => (rd.level ? P.streetSep * (1 + (1 - densAt(q[0], q[1])) * 1.2) * 0.8 : P.mainSep * 0.3);
+    let i0 = 0;
+    let i1 = pts.length - 1;
+    if (first > 0 && !anchored(pts[0][0], pts[0][1]) && first * STEP < limit(pts[0])) i0 = first;
+    if (last < pts.length - 1 && !anchored(pts[i1][0], pts[i1][1]) && (pts.length - 1 - last) * STEP < limit(pts[i1])) i1 = last;
+    rd.pts = pts.slice(i0, i1 + 1);
+  }
+  for (let k = roads.length - 1; k >= 0; k--) if (roads[k].pts.length < 2) roads.splice(k, 1);
+  // Згладжування (кінці на місці; мости й так прямі).
+  for (const rd of roads) {
+    for (let pass = 0; pass < 2; pass++) {
+      const p = rd.pts;
+      const q = p.map((v) => v.slice());
+      for (let i = 1; i < p.length - 1; i++) {
+        q[i][0] = p[i - 1][0] * 0.25 + p[i][0] * 0.5 + p[i + 1][0] * 0.25;
+        q[i][1] = p[i - 1][1] * 0.25 + p[i][1] * 0.5 + p[i + 1][1] * 0.25;
+      }
+      rd.pts = q;
+    }
+  }
 
   // Мости: відрізки доріг над водою.
   const bridges = [];
@@ -981,7 +1196,7 @@ export function generateCity(opts) {
   if (station) buildings.push({ p: station.hall, age: 0.35, big: true, tall: false });
 
   return {
-    W, H, type: o.type, cx, cy, R, elev, wet, dens, river, roads, bridges, buildings, parks, trees, wall, gates, ports, pads,
+    W, H, type: o.type, layout, cx, cy, R, elev, wet, dens, river, roads, bridges, buildings, parks, trees, wall, gates, ports, pads,
     plaza: { ...plaza, r: plazaR, poly: plazaPoly }, parkZones, rounds, rail, railBridges, station, piers, ferries,
   };
 }
