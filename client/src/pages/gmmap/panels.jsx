@@ -704,9 +704,11 @@ export function MapsBar({
         <button type="button" className={listOpen ? 'btn' : 'btn-ghost'} onClick={() => setListOpen(!listOpen)} aria-expanded={listOpen}>
           ЗБЕРЕЖЕНІ · {maps.length}
         </button>
-        <button type="button" className={presetsOpen ? 'btn' : 'btn-ghost'} onClick={() => setPresetsOpen(!presetsOpen)} aria-expanded={presetsOpen}>
-          ПРЕСЕТИ · {presets.length}
-        </button>
+        {presets && (
+          <button type="button" className={presetsOpen ? 'btn' : 'btn-ghost'} onClick={() => setPresetsOpen(!presetsOpen)} aria-expanded={presetsOpen}>
+            ПРЕСЕТИ · {presets.length}
+          </button>
+        )}
         <button type="button" className="btn-ghost" onClick={onNew}>НОВА</button>
         {mapId && <button type="button" className="btn-danger" onClick={onDelete}>ВИДАЛИТИ</button>}
       </div>
@@ -721,7 +723,7 @@ export function MapsBar({
           ))}
         </div>
       )}
-      {presetsOpen && (
+      {presets && presetsOpen && (
         <>
           <form className="row" onSubmit={(e) => { e.preventDefault(); onSavePreset(); }}>
             <span className="lbl">ПРЕСЕТ</span>
