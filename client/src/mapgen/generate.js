@@ -85,7 +85,65 @@ class Heap {
 
 // ---------------- рельєф і гідрологія (залежать лише від seed) ----------------
 
-export function terrain(seed) {
+// Форми суші. 'continent' — початковий алгоритм, його не можна змінювати (збережені мапи).
+export const SHAPES = [
+  { id: 'continent', label: 'КОНТИНЕНТ' },
+  { id: 'chaotic', label: 'ХАОТИЧНА СУША' },
+  { id: 'multi', label: 'КІЛЬКА КОНТИНЕНТІВ' },
+  { id: 'archipelago', label: 'АРХІПЕЛАГ' },
+];
+
+// Параметри форм: викривлення, частота й вага шуму, вага форми, частка суші,
+// мінімальний розмір острова, що лишається (у пікселях грубої сітки).
+const SHAPE_CFG = {
+  continent: { warp: 0.22, freq: 2, wBase: 0.4, wShape: 0.75, land: LAND_FRACTION, minComp: Infinity },
+  chaotic: { warp: 0.34, freq: 2.4, wBase: 0.7, wShape: 0.55, land: 0.44, minComp: 400 },
+  multi: { warp: 0.3, freq: 2.4, wBase: 0.55, wShape: 0.6, land: 0.4, minComp: 1500 },
+  archipelago: { warp: 0.3, freq: 3.2, wBase: 0.45, wShape: 0.7, land: 0.22, minComp: 30 },
+};
+
+// Еліпси-ядра для кількох континентів і архіпелагу. Окремий генератор, щоб не зсувати
+// послідовність шумів основного рельєфу.
+function blobs(seed, shape) {
+  const r = rng((seed ^ 0x9e3779b9) >>> 0);
+  const aspect = GW / GH;
+  const multi = shape === 'multi';
+  const count = multi ? 3 + Math.floor(r() * 3) : 14 + Math.floor(r() * 11);
+  const list = [];
+  for (let k = 0; k < count; k++) {
+    const size = multi ? 0.12 + 0.08 * r() : 0.035 + 0.07 * r();
+    const stretch = 0.65 + 0.7 * r();
+    const a = r() * Math.PI;
+    const m = size * 1.1 + 0.08; // відступ від краю, щоб суша не впиралась у рамку
+    let best = null;
+    // Із кількох кандидатів беремо найвіддаленіший від уже поставлених.
+    for (let t = 0; t < 24; t++) {
+      const c = { x: m + (aspect - 2 * m) * r(), y: m + (1 - 2 * m) * r() };
+      let d = Infinity;
+      for (const b of list) d = Math.min(d, Math.hypot(b.x - c.x, b.y - c.y));
+      if (!best || d > best.d) best = { ...c, d };
+    }
+    list.push({ x: best.x, y: best.y, rx: size * Math.sqrt(stretch), ry: size / Math.sqrt(stretch), cos: Math.cos(a), sin: Math.sin(a) });
+  }
+  return list;
+}
+
+function blobShape(list, u, v) {
+  let m = -Infinity;
+  for (const b of list) {
+    const px = u - b.x;
+    const py = v - b.y;
+    const dx = (px * b.cos + py * b.sin) / b.rx;
+    const dy = (py * b.cos - px * b.sin) / b.ry;
+    const s = 1 - (dx * dx + dy * dy);
+    if (s > m) m = s;
+  }
+  return m;
+}
+
+export function terrain(seed, shapeId = 'continent') {
+  const cfg = SHAPE_CFG[shapeId] || SHAPE_CFG.continent;
+  const cores = shapeId === 'multi' || shapeId === 'archipelago' ? blobs(seed, shapeId) : null;
   const r = rng(seed);
   const nBase = simplex(r);
   const nWarp = simplex(r);
@@ -101,26 +159,31 @@ export function terrain(seed) {
       const v = y * sc;
       const wx = fbm(nWarp, u * 1.6 + 3.1, v * 1.6 + 7.7, 4);
       const wy = fbm(nWarp, u * 1.6 + 11.3, v * 1.6 + 2.9, 4);
-      const uu = u + 0.22 * wx;
-      const vv = v + 0.22 * wy;
-      const base = fbm(nBase, uu * 2, vv * 2, 6);
-      const dx = (uu - cx) / 0.56;
-      const dy = (vv - 0.5) / 0.38;
-      const shape = 1 - (dx * dx + dy * dy);
+      const uu = u + cfg.warp * wx;
+      const vv = v + cfg.warp * wy;
+      const base = fbm(nBase, uu * cfg.freq, vv * cfg.freq, 6);
+      let shape;
+      if (cores) shape = blobShape(cores, uu, vv);
+      else {
+        const dx = (uu - cx) / (shapeId === 'chaotic' ? 0.62 : 0.56);
+        const dy = (vv - 0.5) / (shapeId === 'chaotic' ? 0.42 : 0.38);
+        shape = 1 - (dx * dx + dy * dy);
+      }
       let ridge = 1 - Math.abs(fbm(nRidge, uu * 3.4, vv * 3.4, 4) * 1.6);
       ridge = ridge < 0 ? 0 : ridge * ridge * ridge;
       const mm = smooth(-0.15, 0.4, fbm(nMask, uu * 1.5, vv * 1.5, 3));
       const edge = Math.min(x, GW - 1 - x, y, GH - 1 - y) / (GH * 0.07);
       const fade = edge < 1 ? (1 - edge) * 0.8 : 0;
-      e[y * GW + x] = 0.75 * shape + 0.4 * base + 0.45 * ridge * mm * clamp01(shape * 2) - fade;
+      e[y * GW + x] = cfg.wShape * shape + cfg.wBase * base + 0.45 * ridge * mm * clamp01(shape * 2) - fade;
     }
   }
 
   const sorted = Float32Array.from(e).sort();
-  const sea = sorted[Math.floor(N * (1 - LAND_FRACTION))];
+  const sea = sorted[Math.floor(N * (1 - cfg.land))];
 
-  // Лишаємо один материк — найбільшу зв'язну сушу.
+  // Континент — лише найбільша зв'язна суша; інші форми — усі острови, не дрібніші за minComp.
   const comp = new Int32Array(N).fill(-1);
+  const sizes = [];
   const queue = new Int32Array(N);
   let best = -1;
   let bestSize = 0;
@@ -140,6 +203,7 @@ export function terrain(seed) {
       if (y > 0 && comp[c - GW] < 0 && e[c - GW] > sea) { comp[c - GW] = label; queue[qt++] = c - GW; }
       if (y < GH - 1 && comp[c + GW] < 0 && e[c + GW] > sea) { comp[c + GW] = label; queue[qt++] = c + GW; }
     }
+    sizes.push(qt);
     if (qt > bestSize) {
       bestSize = qt;
       best = label;
@@ -149,7 +213,7 @@ export function terrain(seed) {
   let maxE = sea;
   let minE = sea;
   for (let i = 0; i < N; i++) {
-    if (e[i] > sea && comp[i] !== best) e[i] = sea - 0.01;
+    if (e[i] > sea && comp[i] !== best && sizes[comp[i]] < cfg.minComp) e[i] = sea - 0.01;
     if (e[i] > maxE) maxE = e[i];
     if (e[i] < minE) minE = e[i];
   }
@@ -274,7 +338,7 @@ export function terrain(seed) {
     }
   }
 
-  return { seed, e, sea, R, minE, ocean, lake, lakeField, LT, order: order.subarray(0, on), dir };
+  return { seed, shape: shapeId, e, sea, R, minE, ocean, lake, lakeField, LT, order: order.subarray(0, on), dir };
 }
 
 // ---------------- біоми ----------------

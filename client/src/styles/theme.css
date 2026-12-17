@@ -1988,8 +1988,9 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 .ss-maplist .d { font-size: 10px; color: var(--text-dimmer); }
 .ss-mapgen { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 16px; align-items: start; }
 .ss-mapgen-seed { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--rule); }
-.ss-mapgen-seed .lbl { font-size: 11px; letter-spacing: 1px; color: var(--text-dim); }
-.ss-mapgen-seed .ss-input { flex: 1; min-width: 0; }
+.ss-mapgen-seed .lbl { min-width: 52px; font-size: 11px; letter-spacing: 1px; color: var(--text-dim); }
+.ss-mapgen-seed .ss-input, .ss-mapgen-seed .ss-select { flex: 1; min-width: 0; }
+.ss-mapgen-seed:has(+ .ss-mapgen-seed) { border-bottom: none; padding-bottom: 0; }
 .ss-biome-group .gh { padding: 10px 14px 4px; font-size: 11px; letter-spacing: 2px; color: var(--text-dimmer); }
 .ss-biome { display: grid; grid-template-columns: minmax(0, 1fr) 72px 54px; gap: 8px; align-items: center; padding: 4px 14px; }
 .ss-biome .pick { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0; background: transparent; border: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }

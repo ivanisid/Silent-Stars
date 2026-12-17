@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SyncBadge } from '../../components/kit.jsx';
 import { BIOMES, PATTERNS, patternCov } from '../../mapgen/biomes.js';
 import { LABEL_KINDS } from '../../mapgen/layers.js';
+import { SHAPES } from '../../mapgen/generate.js';
 import { rng, simplex } from '../../mapgen/noise.js';
 
 // Бічні панелі генератора мап: БІОМИ, ВОДА, ФРАКЦІЇ, ПОЗНАЧКИ. Стан живе в GmMapSection;
@@ -112,7 +113,7 @@ function BiomeRow({ biome, style, value, open, onToggle, onShare, editor }) {
   );
 }
 
-export function BiomesPanel({ seedText, setSeedText, applySeed, newSeed, biomes, styleOf, overridden, shares, setShare, api }) {
+export function BiomesPanel({ seedText, setSeedText, applySeed, newSeed, shape, setShape, biomes, styleOf, overridden, shares, setShare, api }) {
   const [open, setOpen] = useState(null);
   const groups = [
     { key: 'real', title: 'ПРИРОДНІ' },
@@ -135,6 +136,12 @@ export function BiomesPanel({ seedText, setSeedText, applySeed, newSeed, biomes,
           aria-label="SEED"
         />
         <button type="button" className="btn-ghost" onClick={newSeed}>НОВИЙ</button>
+      </div>
+      <div className="ss-mapgen-seed">
+        <span className="lbl">ФОРМА</span>
+        <select className="ss-select sm" value={shape} onChange={(e) => setShape(e.target.value)} aria-label="ФОРМА">
+          {SHAPES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+        </select>
       </div>
       {groups.map((g) => {
         const list = biomes.filter((b) => b.group === g.key);

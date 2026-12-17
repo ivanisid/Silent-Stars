@@ -27,7 +27,7 @@ import { BiomesPanel, FactionsPanel, LabelsPanel, MapsBar, WATER_KEYS, WaterPane
 // Типові кольори — змінні --map-* з theme.css. Частки біомів завжди в сумі 100.
 
 const STORE = 'ss-mapgen';
-const EDIT_KEYS = ['seed', 'shares', 'styles', 'custom', 'water', 'factions', 'labels'];
+const EDIT_KEYS = ['seed', 'shape', 'shares', 'styles', 'custom', 'water', 'factions', 'labels'];
 const pickEdit = (s) => Object.fromEntries(EDIT_KEYS.map((k) => [k, s[k]]));
 const HISTORY_MAX = 100;
 const MERGE_MS = 700;
@@ -59,6 +59,7 @@ function defaultStyle(b) {
 function blankState() {
   return {
     seed: Math.floor(Math.random() * 1e9),
+    shape: 'continent',
     shares: { ...DEFAULT_SHARES },
     styles: {},
     custom: [],
@@ -321,7 +322,7 @@ export default function GmMapSection() {
     };
   }, [post, redraw]);
 
-  const genKey = JSON.stringify([state.seed, state.shares, state.styles, state.custom, state.water]);
+  const genKey = JSON.stringify([state.seed, state.shape, state.shares, state.styles, state.custom, state.water]);
   useEffect(() => {
     const t = setTimeout(() => {
       const pal = {
@@ -338,7 +339,7 @@ export default function GmMapSection() {
         return { id: b.id, t: b.t, m: b.m, hw: b.hw, rain: b.rain, pattern: s.pattern, peaks: s.peaks };
       });
       reqId.current += 1;
-      post({ id: reqId.current, seed: state.seed, shares: state.shares, pal, defs });
+      post({ id: reqId.current, seed: state.seed, shape: state.shape, shares: state.shares, pal, defs });
     }, 250);
     return () => clearTimeout(t);
   }, [genKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -362,7 +363,7 @@ export default function GmMapSection() {
   const snap = () => ({ state: pickEdit(live.current.state), terr: terrRef.current.slice(), tick: live.current.terrTick });
   const same = (a, b) => a.tick === b.tick && EDIT_KEYS.every((k) => a.state[k] === b.state[k]);
 
-  const editDeps = [state.seed, state.shares, state.styles, state.custom, state.water, state.factions, state.labels, terrTick];
+  const editDeps = [state.seed, state.shape, state.shares, state.styles, state.custom, state.water, state.factions, state.labels, terrTick];
   useEffect(() => {
     const h = hist.current;
     const cur = snap();
@@ -757,6 +758,8 @@ export default function GmMapSection() {
               setSeedText={setSeedText}
               applySeed={applySeed}
               newSeed={newSeed}
+              shape={state.shape}
+              setShape={(v) => setState((s) => ({ ...s, shape: v }))}
               biomes={biomes}
               styleOf={styleOf}
               overridden={overridden}
