@@ -761,6 +761,35 @@ function rampFor(pal, b) {
   return out;
 }
 
+// Поля-ділянки (pal.parcels): у викривлених квадратах 64 px — ділянки зі смугами під своїм кутом.
+// Повертає силу лінії (0..1); parcelTone — відтінок ділянки (-0.25..0.25), parcelDark — темна ділянка.
+const PARCEL = 64;
+const PARCEL_SLOPE = 0.009;
+let parcelTone = 0;
+let parcelDark = false;
+function parcelLine(x, y, warp) {
+  const wx = x + 16 * warp(x * 0.004, y * 0.004);
+  const wy = y + 16 * warp(x * 0.004 + 40, y * 0.004);
+  const ci = Math.floor(wx / PARCEL);
+  const cj = Math.floor(wy / PARCEL);
+  const lx = wx - ci * PARCEL;
+  const ly = wy - cj * PARCEL;
+  const a = hash2(ci, cj, 301) * Math.PI;
+  const per = 5 + Math.floor(hash2(ci, cj, 302) * 7);
+  const u = wx * Math.cos(a) + wy * Math.sin(a);
+  const v = -wx * Math.sin(a) + wy * Math.cos(a);
+  const pv = per * (3 + Math.floor(hash2(ci, cj, 303) * 4));
+  const strip = Math.floor(v / pv);
+  const ht = hash2(ci * 31 + strip, cj, 304);
+  parcelDark = ht < 0.1;
+  parcelTone = (ht - 0.5) * 0.5;
+  if (lx < 1 || ly < 1) return 1;
+  const mv = ((v % pv) + pv) % pv;
+  if (mv < 0.8) return 0.8;
+  const mu = ((u % per) + per) % per;
+  return mu < 0.7 ? 0.45 : 0;
+}
+
 // win — вікно растру { x, y, w, h } (типово вся мапа); на краях вікна берег, межі й ізолінії
 // неточні, тож вікно для латки беруть із запасом і обрізають (renderPatch).
 // step 2 — швидкий перегляд: один піксель на квадрат 2×2.
@@ -791,6 +820,10 @@ export function render(T, biomes, pal, defs, win = null, step = 1) {
   const inks = defs.map((b) => pal.biomes[b.id].ink);
   const veg = defs.map((b) => VEG_PATTERNS.has(b.pattern));
   const crackNoise = simplex(rng((T.seed + 5) >>> 0));
+  // Густі ізолінії (pal.contourStep — крок у частках висоти R) замість смуг BANDS.
+  const cstep = flat && pal.contourStep > 0 ? pal.contourStep : 0;
+  const parcels = flat && pal.parcels ? pal.parcels : null;
+  const parcelDarkCol = pal.parcelDark || [0, 0, 0];
   const px = new Uint8ClampedArray(RN * 4);
   const cls = new Uint8Array(RN); // 0 суша, 1 океан, 2 озеро
   const { e, sea, R, minE, ocean, lake, lakeField, LT } = T;
@@ -853,8 +886,19 @@ export function render(T, biomes, pal, defs, win = null, step = 1) {
             col = sv > 0 ? mix(base, [255, 255, 255], sv * 0.35) : mix(base, [0, 0, 0], -sv * (T.dry ? 0.45 : 0.3));
           }
           const b = defs[bi];
-          if (lvl) lvl[p] = 1 + band;
-          else if (texture && b.pattern && (!veg[bi] || band <= VEG_MAX_BAND)) {
+          if (lvl) {
+            lvl[p] = cstep ? 1 + Math.min(98, Math.floor(h / cstep)) : 1 + band;
+            if (parcels && h < 0.5) {
+              const sl = (Math.abs(e[i10] - e[i00]) + Math.abs(e[i01] - e[i00])) / R;
+              if (sl < PARCEL_SLOPE) {
+                const pl = parcelLine(x, y, crackNoise);
+                if (parcelDark) col = mix(col, parcelDarkCol, 0.55);
+                else if (parcelTone > 0) col = mix(col, parcels, parcelTone);
+                else col = mix(col, [0, 0, 0], -parcelTone * 0.4);
+                if (pl > 0) col = mix(col, parcels, pl);
+              }
+            }
+          } else if (texture && b.pattern && (!veg[bi] || band <= VEG_MAX_BAND)) {
             const cov = patternCov(b.pattern, x, y, crackNoise);
             if (cov > 0) col = mix(col, inks[bi], cov * 0.85);
           }
