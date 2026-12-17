@@ -145,6 +145,7 @@ function worldOf(shares) {
 export function BiomesPanel({
   seedText, setSeedText, applySeed, newSeed, shape, setShape, marks, biomes, styleOf, overridden, shares, setShare, api,
   setWorld, reshuffle, bioTool, setBioTool, bioBrush, setBioBrush, brush, setBrush, clearPaint, hasPaint, paintIds,
+  hasMask, applyMask, clearMask,
 }) {
   const [open, setOpen] = useState(null);
   // У списку — лише біоми на мапі (частка > 0 або домальовані пензлем); біом, якому щойно
@@ -213,19 +214,19 @@ export function BiomesPanel({
         </div>
         {bioTool !== 'off' && (
           <>
-            {bioTool === 'brush' && (
-              <div className="row">
-                <span className="lbl">БІОМ</span>
-                <select className="ss-select sm" value={bioBrush} onChange={(e) => setBioBrush(e.target.value)} aria-label="БІОМ">
-                  {biomes.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
-                </select>
-              </div>
-            )}
+            <div className="row">
+              <span className="lbl">БІОМ</span>
+              <select className="ss-select sm" value={bioBrush} onChange={(e) => setBioBrush(e.target.value)} aria-label="БІОМ">
+                <option value="">ЗГЕНЕРОВАНИЙ</option>
+                {biomes.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+              </select>
+            </div>
             <div className="row">
               <span className="lbl">РОЗМІР</span>
               <input type="range" min={8} max={160} step={1} value={brush} onChange={(e) => setBrush(Number(e.target.value))} aria-label="РОЗМІР" />
               <span className="num v">{brush}</span>
             </div>
+            <MaskActions hasMask={hasMask} onApply={applyMask} onClear={clearMask} />
           </>
         )}
         {hasPaint && <button type="button" className="btn-ghost" onClick={clearPaint}>ОЧИСТИТИ МАЗКИ</button>}
@@ -282,6 +283,16 @@ export function BiomesPanel({
         <button type="button" className="btn-ghost" onClick={create}>+ ВЛАСНИЙ БІОМ</button>
       </div>
     </>
+  );
+}
+
+// Маска пензля: ЗАСТОСУВАТИ переносить її на мапу, СКИНУТИ МАСКУ — прибирає.
+function MaskActions({ hasMask, onApply, onClear }) {
+  return (
+    <div className="acts">
+      <button type="button" className="btn" disabled={!hasMask} onClick={onApply}>ЗАСТОСУВАТИ</button>
+      <button type="button" className="btn-ghost" disabled={!hasMask} onClick={onClear}>СКИНУТИ МАСКУ</button>
+    </div>
   );
 }
 
@@ -482,7 +493,9 @@ export function DecorPanel({ look, setLook, decor: d, setDecor, reset }) {
   );
 }
 
-export function ReliefPanel({ tool, setTool, brush, setBrush, power, setPower, hasEdits, clear, oldRelief, upgrade }) {
+export function ReliefPanel({
+  tool, setTool, maskTool, setMaskTool, brush, setBrush, power, setPower, hasEdits, clear, oldRelief, upgrade, hasMask, applyMask, clearMask,
+}) {
   const tools = [
     { id: 'raise', label: 'ПІДНЯТИ' },
     { id: 'lower', label: 'ОПУСТИТИ' },
@@ -497,6 +510,10 @@ export function ReliefPanel({ tool, setTool, brush, setBrush, power, setPower, h
           <button key={t.id} type="button" className={tool === t.id ? 'on' : ''} onClick={() => setTool(t.id)}>{t.label}</button>
         ))}
       </div>
+      <div className="ss-seg sm">
+        <button type="button" className={maskTool === 'brush' ? 'on' : ''} onClick={() => setMaskTool('brush')}>ПЕНЗЕЛЬ</button>
+        <button type="button" className={maskTool === 'erase' ? 'on' : ''} onClick={() => setMaskTool('erase')}>ГУМКА</button>
+      </div>
       <div className="row">
         <span className="lbl">РОЗМІР</span>
         <input type="range" min={8} max={240} step={1} value={brush} onChange={(e) => setBrush(Number(e.target.value))} aria-label="РОЗМІР" />
@@ -507,6 +524,7 @@ export function ReliefPanel({ tool, setTool, brush, setBrush, power, setPower, h
         <input type="range" min={1} max={10} step={1} value={power} onChange={(e) => setPower(Number(e.target.value))} aria-label="СИЛА" />
         <span className="num v">{power}</span>
       </div>
+      <MaskActions hasMask={hasMask} onApply={applyMask} onClear={clearMask} />
       {hasEdits && <button type="button" className="btn-ghost" onClick={clear}>СКИНУТИ ЗМІНИ ВИСОТ</button>}
     </div>
   );
