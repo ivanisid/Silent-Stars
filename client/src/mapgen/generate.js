@@ -17,8 +17,9 @@ import { fbm, rng, simplex } from './noise.js';
 export const GEN_VERSION = 2;
 
 export const W = 1600;
+export const SCALE = 2; // пікселів растру на клітинку грубої сітки
 export const H = 1200;
-const S = 2;
+const S = SCALE;
 const GW = W / S;
 const GH = H / S;
 const N = GW * GH;
@@ -228,15 +229,18 @@ export function baseField(seed, shapeId = 'continent') {
 // opts.dry — світ без води.
 export function terrain(seed, shapeId = 'continent', opts = {}) {
   const b = opts.base || baseField(seed, shapeId);
+  let e = opts.pre || preEdits(seed, b, opts);
+  if (opts.edits) e = applyEdits(e, opts.edits, b.R);
+  if (opts.dry) return dryWorld(seed, shapeId, e, b.R);
+  return hydrology(seed, shapeId, e, b.sea, b.R);
+}
+
+// Висоти до ручних змін (на них лягають правки пензля висот).
+export function preEdits(seed, b, opts = {}) {
   let e = opts.shaped || b.e;
   if (!opts.shaped && (opts.version || 1) >= 2) e = reshapeHeights(seed, e, b.sea, b.R);
-  if (opts.dry) {
-    e = craters(seed, e, b.sea, b.R);
-    if (opts.edits) e = applyEdits(e, opts.edits, b.R);
-    return dryWorld(seed, shapeId, e, b.R);
-  }
-  if (opts.edits) e = applyEdits(e, opts.edits, b.R);
-  return hydrology(seed, shapeId, e, b.sea, b.R);
+  if (opts.dry) e = craters(seed, e, b.sea, b.R);
+  return e;
 }
 
 // Світ без води (супутник, астероїд): западини стають низинами, поверхня всіяна кратерами.
@@ -362,27 +366,33 @@ function applyEdits(e0, edits, R) {
   for (let i = 0; i < edits.length && !any; i++) if (edits[i]) any = true;
   if (!any) return e0;
   const e = Float32Array.from(e0);
+  editsInto(e, e0, edits, R, 0, 0, GW, GH);
+  return e;
+}
+
+// Правки висот у прямокутнику грубої сітки [x0, x1) × [y0, y1): e = e0 + правки.
+export function editsInto(e, e0, edits, R, x0, y0, x1, y1) {
   const kx = EDIT_W / GW;
   const ky = EDIT_H / GH;
-  for (let y = 0; y < GH; y++) {
+  for (let y = Math.max(0, y0); y < Math.min(GH, y1); y++) {
     let gy = (y + 0.5) * ky - 0.5;
     if (gy < 0) gy = 0;
     if (gy > EDIT_H - 1.001) gy = EDIT_H - 1.001;
-    const y0 = gy | 0;
-    const fy = gy - y0;
-    for (let x = 0; x < GW; x++) {
+    const ey = gy | 0;
+    const fy = gy - ey;
+    for (let x = Math.max(0, x0); x < Math.min(GW, x1); x++) {
       let gx = (x + 0.5) * kx - 0.5;
       if (gx < 0) gx = 0;
       if (gx > EDIT_W - 1.001) gx = EDIT_W - 1.001;
-      const x0 = gx | 0;
-      const fx = gx - x0;
-      const a = y0 * EDIT_W + x0;
+      const ex = gx | 0;
+      const fx = gx - ex;
+      const a = ey * EDIT_W + ex;
       const v = edits[a] * (1 - fx) * (1 - fy) + edits[a + 1] * fx * (1 - fy)
         + edits[a + EDIT_W] * (1 - fx) * fy + edits[a + EDIT_W + 1] * fx * fy;
-      if (v) e[y * GW + x] += (v * R) / EDIT_STEP;
+      const i = y * GW + x;
+      e[i] = v ? e0[i] + (v * R) / EDIT_STEP : e0[i];
     }
   }
-  return e;
 }
 
 // Висоти для редактора (EDIT_W×EDIT_H, у частках R від рівня моря): щоб ВИРІВНЯТИ й
@@ -534,7 +544,7 @@ function hydrology(seed, shapeId, e, sea, R) {
 
 // ---------------- біоми ----------------
 
-function assignBiomes(seed, T, shares, defs) {
+export function assignBiomes(seed, T, shares, defs) {
   const r = rng((seed ^ 0x9e3779b9) >>> 0);
   const nBlob = simplex(r);
   const nT = simplex(r);
@@ -675,7 +685,7 @@ function assignBiomes(seed, T, shares, defs) {
 
 // ---------------- річки ----------------
 
-function rivers(T, biomeAt, wiggle, defs) {
+export function rivers(T, biomeAt, wiggle, defs) {
   const acc = new Float32Array(N);
   let landCount = 0;
   for (let k = 0; k < T.order.length; k++) {
@@ -751,7 +761,15 @@ function rampFor(pal, b) {
   return out;
 }
 
-export function render(T, biomes, pal, defs) {
+// win — вікно растру { x, y, w, h } (типово вся мапа); на краях вікна берег, межі й ізолінії
+// неточні, тож вікно для латки беруть із запасом і обрізають (renderPatch).
+// step 2 — швидкий перегляд: один піксель на квадрат 2×2.
+export function render(T, biomes, pal, defs, win = null, step = 1) {
+  const X0 = win ? win.x : 0;
+  const Y0 = win ? win.y : 0;
+  const RW = win ? win.w : W;
+  const RH = win ? win.h : H;
+  const RN = RW * RH;
   const flat = pal.flat || null;
   // Простий стиль: суша однієї заливки (з домішкою кольору біому), без смуг і візерунків,
   // рельєф і глибини — тонкими ізолініями.
@@ -761,7 +779,7 @@ export function render(T, biomes, pal, defs) {
       return BANDS.map(() => c).concat([c]);
     })
     : defs.map((b) => rampFor(pal, b));
-  const lvl = flat ? new Uint8Array(W * H) : null; // смуга висоти/глибини для ізоліній
+  const lvl = flat ? new Uint8Array(RN) : null; // смуга висоти/глибини для ізоліній
   // pal.marks: 'texture' — растрові візерунки; 'symbols'/'none' — без них (значки малює клієнт).
   const texture = !pal.marks || pal.marks === 'texture';
   // pal.fill 'biome': суша кольору біому з тінями схилів замість смуг висоти.
@@ -769,22 +787,26 @@ export function render(T, biomes, pal, defs) {
   const flatCol = byBiome ? defs.map((b) => pal.biomes[b.id].mid) : null;
   // Світ без води — тіні схилів і за висотою: без берегів кратери видно лише так.
   const shade = byBiome || T.dry ? hillshade(T, T.dry ? 1.8 : 1) : null;
-  const bix = pal.edges ? new Uint8Array(W * H).fill(255) : null;
+  const bix = pal.edges ? new Uint8Array(RN).fill(255) : null;
   const inks = defs.map((b) => pal.biomes[b.id].ink);
   const veg = defs.map((b) => VEG_PATTERNS.has(b.pattern));
   const crackNoise = simplex(rng((T.seed + 5) >>> 0));
-  const px = new Uint8ClampedArray(W * H * 4);
-  const cls = new Uint8Array(W * H); // 0 суша, 1 океан, 2 озеро
+  const px = new Uint8ClampedArray(RN * 4);
+  const cls = new Uint8Array(RN); // 0 суша, 1 океан, 2 озеро
   const { e, sea, R, minE, ocean, lake, lakeField, LT } = T;
   const deep = sea - minE;
 
-  for (let y = 0; y < H; y++) {
+  for (let ly = 0; ly < RH; ly++) {
+    if (step > 1 && ly & 1) continue;
+    const y = Y0 + ly;
     let gy = (y + 0.5) / S - 0.5;
     if (gy < 0) gy = 0;
     if (gy > GH - 1.001) gy = GH - 1.001;
     const y0 = gy | 0;
     const fy = gy - y0;
-    for (let x = 0; x < W; x++) {
+    for (let lx = 0; lx < RW; lx++) {
+      if (step > 1 && lx & 1) continue;
+      const x = X0 + lx;
       let gx = (x + 0.5) / S - 0.5;
       if (gx < 0) gx = 0;
       if (gx > GW - 1.001) gx = GW - 1.001;
@@ -799,8 +821,8 @@ export function render(T, biomes, pal, defs) {
       const w01 = (1 - fx) * fy;
       const w11 = fx * fy;
       const ev = e[i00] * w00 + e[i10] * w10 + e[i01] * w01 + e[i11] * w11;
-      const o = (y * W + x) * 4;
-      const p = y * W + x;
+      const p = ly * RW + lx;
+      const o = p * 4;
       let col;
       if (ev <= sea) {
         const near = fx < 0.5 ? (fy < 0.5 ? i00 : i01) : fy < 0.5 ? i10 : i11;
@@ -844,15 +866,31 @@ export function render(T, biomes, pal, defs) {
       px[o + 3] = 255;
     }
   }
+  if (step > 1) {
+    for (let ly = 0; ly < RH; ly++) {
+      for (let lx = 0; lx < RW; lx++) {
+        if (!((lx | ly) & 1)) continue;
+        const p = ly * RW + lx;
+        const q = (ly & ~1) * RW + (lx & ~1);
+        px[p * 4] = px[q * 4];
+        px[p * 4 + 1] = px[q * 4 + 1];
+        px[p * 4 + 2] = px[q * 4 + 2];
+        px[p * 4 + 3] = 255;
+        cls[p] = cls[q];
+        if (lvl) lvl[p] = lvl[q];
+        if (bix) bix[p] = bix[q];
+      }
+    }
+  }
 
   if (lvl) {
-    for (let y = 0; y < H - 1; y++) {
-      for (let x = 0; x < W - 1; x++) {
-        const p = y * W + x;
+    for (let y = 0; y < RH - 1; y++) {
+      for (let x = 0; x < RW - 1; x++) {
+        const p = y * RW + x;
         const a = lvl[p];
         if (!a) continue;
         const r = lvl[p + 1];
-        const d = lvl[p + W];
+        const d = lvl[p + RW];
         const edge = (r && r !== a && (r < 100) === (a < 100)) || (d && d !== a && (d < 100) === (a < 100));
         if (!edge) continue;
         const c = a < 100 ? flat.contour : flat.seaContour;
@@ -868,13 +906,13 @@ export function render(T, biomes, pal, defs) {
   // Межі біомів: тонка лінія там, де сусідній піксель суші належить іншому біому.
   if (bix) {
     const ec = pal.edgeColor || pal.coast;
-    for (let y = 0; y < H - 1; y++) {
-      for (let x = 0; x < W - 1; x++) {
-        const p = y * W + x;
+    for (let y = 0; y < RH - 1; y++) {
+      for (let x = 0; x < RW - 1; x++) {
+        const p = y * RW + x;
         const a = bix[p];
         if (a === 255) continue;
         const r = bix[p + 1];
-        const d = bix[p + W];
+        const d = bix[p + RW];
         if ((r !== 255 && r !== a) || (d !== 255 && d !== a)) {
           const o = p * 4;
           px[o] = px[o] + (ec[0] - px[o]) * 0.6;
@@ -886,25 +924,25 @@ export function render(T, biomes, pal, defs) {
   }
 
   // Лінія берега: водний піксель поруч із сушею; pal.coastWidth — товщина в пікселях.
-  const edge = new Uint8Array(W * H);
-  for (let y = 1; y < H - 1; y++) {
-    for (let x = 1; x < W - 1; x++) {
-      const p = y * W + x;
+  const edge = new Uint8Array(RN);
+  for (let y = 1; y < RH - 1; y++) {
+    for (let x = 1; x < RW - 1; x++) {
+      const p = y * RW + x;
       if (cls[p] === 0) continue;
-      if (!cls[p - 1] || !cls[p + 1] || !cls[p - W] || !cls[p + W] || !cls[p - W - 1] || !cls[p - W + 1] || !cls[p + W - 1] || !cls[p + W + 1]) edge[p] = 1;
+      if (!cls[p - 1] || !cls[p + 1] || !cls[p - RW] || !cls[p + RW] || !cls[p - RW - 1] || !cls[p - RW + 1] || !cls[p + RW - 1] || !cls[p + RW + 1]) edge[p] = 1;
     }
   }
   const cw = Math.max(1, Math.min(4, Math.round(pal.coastWidth || 1)));
   for (let k = 2; k <= cw; k++) {
-    for (let y = 1; y < H - 1; y++) {
-      for (let x = 1; x < W - 1; x++) {
-        const p = y * W + x;
+    for (let y = 1; y < RH - 1; y++) {
+      for (let x = 1; x < RW - 1; x++) {
+        const p = y * RW + x;
         if (cls[p] === 0 || edge[p]) continue;
-        if (edge[p - 1] === k - 1 || edge[p + 1] === k - 1 || edge[p - W] === k - 1 || edge[p + W] === k - 1) edge[p] = k;
+        if (edge[p - 1] === k - 1 || edge[p + 1] === k - 1 || edge[p - RW] === k - 1 || edge[p + RW] === k - 1) edge[p] = k;
       }
     }
   }
-  for (let p = 0; p < W * H; p++) {
+  for (let p = 0; p < RN; p++) {
     if (!edge[p]) continue;
     const o = p * 4;
     px[o] = pal.coast[0];
@@ -914,8 +952,8 @@ export function render(T, biomes, pal, defs) {
 
   // Екранні стилі: зорі (pal.stars), пікселізація (pal.pixel — розмір блока), зерно (pal.noise).
   if (pal.stars) {
-    for (let p = 0; p < W * H; p++) {
-      const hv = hash2(p % W, (p / W) | 0, 71);
+    for (let p = 0; p < RN; p++) {
+      const hv = hash2(X0 + (p % RW), Y0 + ((p / RW) | 0), 71);
       if (hv > 0.0022) continue;
       const t = 0.35 + 0.65 * (hv / 0.0022);
       const o = p * 4;
@@ -924,15 +962,15 @@ export function render(T, biomes, pal, defs) {
   }
   const blk = Math.round(pal.pixel || 0);
   if (blk > 1) {
-    for (let by = 0; by < H; by += blk) {
-      for (let bx = 0; bx < W; bx += blk) {
-        const c = (Math.min(H - 1, by + (blk >> 1)) * W + Math.min(W - 1, bx + (blk >> 1))) * 4;
+    for (let by = 0; by < RH; by += blk) {
+      for (let bx = 0; bx < RW; bx += blk) {
+        const c = (Math.min(RH - 1, by + (blk >> 1)) * RW + Math.min(RW - 1, bx + (blk >> 1))) * 4;
         const r = px[c];
         const g = px[c + 1];
         const b = px[c + 2];
-        for (let y = by; y < Math.min(H, by + blk); y++) {
-          for (let x = bx; x < Math.min(W, bx + blk); x++) {
-            const o = (y * W + x) * 4;
+        for (let y = by; y < Math.min(RH, by + blk); y++) {
+          for (let x = bx; x < Math.min(RW, bx + blk); x++) {
+            const o = (y * RW + x) * 4;
             px[o] = r;
             px[o + 1] = g;
             px[o + 2] = b;
@@ -943,8 +981,8 @@ export function render(T, biomes, pal, defs) {
   }
   if (pal.noise > 0) {
     const a = pal.noise * 255;
-    for (let p = 0; p < W * H; p++) {
-      const d = (hash2(p % W, (p / W) | 0, 93) - 0.5) * a;
+    for (let p = 0; p < RN; p++) {
+      const d = (hash2(X0 + (p % RW), Y0 + ((p / RW) | 0), 93) - 0.5) * a;
       const o = p * 4;
       px[o] += d;
       px[o + 1] += d;
@@ -953,6 +991,36 @@ export function render(T, biomes, pal, defs) {
   }
   return px;
 }
+
+// Латка растру для прямокутника r (пікселі): рендер вікна з запасом, вирівняного під
+// пікселізацію, обрізаний до r (теж вирівняного) — латка збігається з повним рендером.
+export function renderPatch(T, biomes, pal, defs, r) {
+  const A = Math.max(1, Math.round(pal.pixel || 0));
+  const lo = (v) => Math.max(0, Math.floor(v / A) * A);
+  const hi = (v, max) => Math.min(max, Math.ceil(v / A) * A);
+  const cx0 = lo(r.x);
+  const cy0 = lo(r.y);
+  const cx1 = hi(r.x + r.w, W);
+  const cy1 = hi(r.y + r.h, H);
+  const m = 8 + 2 * A;
+  const wx0 = lo(cx0 - m);
+  const wy0 = lo(cy0 - m);
+  const wx1 = hi(cx1 + m, W);
+  const wy1 = hi(cy1 + m, H);
+  const win = { x: wx0, y: wy0, w: wx1 - wx0, h: wy1 - wy0 };
+  const full = render(T, biomes, pal, defs, win);
+  const w = cx1 - cx0;
+  const h = cy1 - cy0;
+  const out = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const from = ((cy0 - wy0 + y) * win.w + (cx0 - wx0)) * 4;
+    out.set(full.subarray(from, from + w * 4), y * w * 4);
+  }
+  return { x: cx0, y: cy0, w, h, pixels: out };
+}
+
+export const riverWiggle = (T) => simplex(rng((T.seed + 9) >>> 0));
+export { GW, GH };
 
 // Тінь схилів на грубій сітці (-1..1), світло з північного заходу.
 function hillshade(T, gain = 1) {
@@ -973,7 +1041,7 @@ function hillshade(T, gain = 1) {
 // Розстановка значків біомів і гір. Повертає Float32Array по 5 чисел на значок:
 // x, y, номер біому (-1 — гора), радіус, варіант 0..1 (для гори — відносна висота).
 // Значки не стають на межу біому, берег, річку і не накладаються один на одного.
-function placeMarks(T, biomes, defs, riv, o) {
+export function placeMarks(T, biomes, defs, riv, o) {
   const { e, sea, R, ocean, lake } = T;
   const size = o.size ?? 1;
   const dens = o.density ?? 1;
@@ -1082,7 +1150,7 @@ function placeMarks(T, biomes, defs, riv, o) {
 }
 
 // Маска суші на грубій сітці (1 — суша): обрізає шар фракцій по берегу.
-function landMask(T) {
+export function landMask(T) {
   const m = new Uint8Array(N);
   for (let i = 0; i < N; i++) m[i] = T.ocean[i] || T.lake[i] || T.e[i] <= T.sea ? 0 : 1;
   return m;
@@ -1093,7 +1161,7 @@ function landMask(T) {
 const PR = 4;
 const PW = W / PR;
 const PH = H / PR;
-function withPaint(base, paint, defs, seed) {
+export function withPaint(base, paint, defs, seed) {
   if (!paint?.raster || !paint.ids?.length) return base;
   const idx = paint.ids.map((id) => defs.findIndex((d) => d.id === id));
   const { raster } = paint;
@@ -1121,7 +1189,7 @@ function withPaint(base, paint, defs, seed) {
 export function generate(T, shares, pal, defs, opts = {}) {
   const bseed = Number.isFinite(opts.biomeSeed) ? opts.biomeSeed >>> 0 : T.seed;
   const biomes = withPaint(assignBiomes(bseed, T, shares, defs), opts.paint, defs, T.seed);
-  const riv = rivers(T, biomes.biomeAt, simplex(rng((T.seed + 9) >>> 0)), defs);
+  const riv = rivers(T, biomes.biomeAt, riverWiggle(T), defs);
   const pixels = render(T, biomes, pal, defs);
   const mk = opts.marks || {};
   const marks = mk.symbols || mk.mountains ? placeMarks(T, biomes, defs, riv, mk) : new Float32Array(0);

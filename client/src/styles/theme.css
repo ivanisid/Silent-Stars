@@ -2226,6 +2226,9 @@ button.ss-tile:hover { border-color: var(--accent-dim); }
 .ss-mapgen-tools .btn { margin-left: auto; }
 .ss-mapgen-view { padding: 10px; }
 .ss-mapgen-view canvas { display: block; width: 100%; height: auto; transition: opacity 0.15s; }
+.ss-mapgen-stage { overflow: hidden; }
+.ss-mapgen-stage canvas { transform-origin: 0 0; }
+.ss-mapgen-stage.pan canvas, .ss-mapgen-stage.pan canvas.tool { cursor: grab; }
 .ss-mapgen-view.busy canvas { opacity: 0.6; }
 @media (max-width: 1000px) {
   .ss-mapgen { grid-template-columns: minmax(0, 1fr); }

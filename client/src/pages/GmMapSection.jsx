@@ -4,7 +4,7 @@ import { Msg, Panel, useConfirm } from '../components/kit.jsx';
 import { BIOMES, DEFAULT_SHARES } from '../mapgen/biomes.js';
 import { EDIT_H, EDIT_W, GEN_VERSION, H, W } from '../mapgen/generate.js';
 import {
-  FACTION_LOOK, ZONE_LOOK, clearFaction, decodeTerr, drawBrush, drawCoastDash, drawShapeDraft, fillPolygon, drawFactionNames, drawFactions, drawLabels, drawRivers, encodeTerr,
+  FACTION_LOOK, TR, TW, ZONE_LOOK, clearFaction, decodeTerr, drawBrush, drawCoastDash, drawShapeDraft, fillPolygon, drawFactionNames, drawFactions, drawLabels, drawRivers, encodeTerr,
   factionCenters, hitLabel, paintStroke,
 } from '../mapgen/layers.js';
 import { makeZip } from '../mapgen/zip.js';
@@ -298,6 +298,26 @@ const pad = (n) => String(n).padStart(2, '0');
 const clock = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 const isField = (el) => !!el?.closest?.('input, textarea, select, [contenteditable="true"]');
 
+// Прямокутники латок (пікселі мапи).
+function unionRect(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+}
+// Відрізок мазка від (x0, y0) до (x1, y1) пензлем радіуса r із запасом pad.
+function segRect(x0, y0, x1, y1, r, pad) {
+  const k = r + pad;
+  const x = Math.max(0, Math.floor(Math.min(x0, x1) - k));
+  const y = Math.max(0, Math.floor(Math.min(y0, y1) - k));
+  return { x, y, w: Math.min(W, Math.ceil(Math.max(x0, x1) + k)) - x, h: Math.min(H, Math.ceil(Math.max(y0, y1) + k)) - y };
+}
+// Запас латки: біоми — викривлення меж мазка (6 px) і клітинка растру (4 px);
+// висоти — клітинка растру висот (8 px) з білінійним згладжуванням і тінь схилів.
+const BIO_PAD = 14;
+const HEIGHT_PAD = 28;
+
 export default function GmMapSection() {
   const initial = useMemo(loadDraft, []);
   const [state, setState] = useState(initial.state);
@@ -331,22 +351,32 @@ export default function GmMapSection() {
   const [ask, confirmEl] = useConfirm();
 
   const canvasRef = useRef(null);
-  const baseRef = useRef(null);
+  const baseRef = useRef(null); // растр рельєфу й біомів (латки мазків пишуться сюди)
+  const overlayRef = useRef(null); // річки, пунктир берега, значки — прозорий шар над растром
   const landRef = useRef(null);
   const boxesRef = useRef([]);
   const hoverRef = useRef(null);
   const dragRef = useRef(null);
   const workerRef = useRef(null);
-  const pending = useRef(null);
+  const pending = useRef({ full: null, stroke: null, pick: null });
   const running = useRef(false);
   const reqId = useRef(0);
+  const lastReq = useRef(null); // останній повний запит: палітра, біоми, частки — для латок
+  const strokeBox = useRef(null); // прямокутник усього поточного мазка
+  const fastRef = useRef(false); // мазок завершено — повна мапа без затримки
+  // Масштаб і зсув полотна (CSS-пікселі): колесо миші — масштаб, пробіл або середня кнопка
+  // з перетягуванням — пересування.
+  const [view, setView] = useState({ z: 1, x: 0, y: 0 });
+  const stageRef = useRef(null);
+  const panRef = useRef(null);
+  const [spaceDown, setSpaceDown] = useState(false);
   const dirty = useRef(false);
   const skipDirty = useRef(true);
   const savingRef = useRef(false);
   const hist = useRef({ past: [], future: [], last: null, lastAt: 0, barrier: false, restoring: false });
-  const bioPaintingRef = useRef(false);
   const gridRef = useRef(null);
-  const marksRef = useRef(null); // кольори значків до запиту воркера: { id, kinds, mtn }
+  const marksRef = useRef(new Map()); // кольори значків до кожного запиту воркера: id → { kinds, mtn }
+  const shownId = useRef(0); // номер запиту, чия мапа зараз показана
   const actualRef = useRef({});
   const draftRef = useRef({ pts: [], kind: null });
 
@@ -435,7 +465,7 @@ export default function GmMapSection() {
   // ---------- малювання ----------
 
   const live = useRef({});
-  live.current = { biomes, styleOf, state, selected, tab, tool, erase, brush, active, zoneActive, bioTool, bioBrush, water, look, terrTick, bioTick, heightTick, meta };
+  live.current = { biomes, styleOf, state, selected, tab, tool, erase, hTool, brush, active, zoneActive, bioTool, bioBrush, water, look, terrTick, bioTick, heightTick, meta };
 
   const compose = useCallback((ctx, exportMode = false) => {
     const L = live.current;
@@ -445,7 +475,10 @@ export default function GmMapSection() {
     const ras = terrRef.current;
     const d = L.state.decor;
     const dc = { ink: L.look.ink, halo: L.look.halo, grid: L.look.grid, fonts: L.look.fonts };
-    if (!layers || layers.includes('base')) ctx.drawImage(baseRef.current, 0, 0);
+    if (!layers || layers.includes('base')) {
+      ctx.drawImage(baseRef.current, 0, 0);
+      if (overlayRef.current) ctx.drawImage(overlayRef.current, 0, 0);
+    }
     if (want('decor')) drawGridX(ctx, d, dc, 'lines');
     if (want('factions')) drawFactions(ctx, ras.factions, L.state.factions, landRef.current, FACTION_LOOK);
     if (want('zones')) drawFactions(ctx, ras.zones, L.state.zones, landRef.current, ZONE_LOOK);
@@ -476,7 +509,7 @@ export default function GmMapSection() {
     const h = hoverRef.current;
     const territory = L.tab === 'factions' || L.tab === 'zones';
     const painting = (territory && L.tool === 'brush') || L.tab === 'relief' || (L.tab === 'biomes' && L.bioTool !== 'off');
-    if (!exportMode && h && painting) drawBrush(ctx, h.x, h.y, L.brush, L.look.select);
+    if (!exportMode && h && painting) drawBrush(ctx, h.x, h.y, L.brush, L.look.select, L.tab === 'relief' ? L.hTool : null);
     const dr = draftRef.current;
     if (!exportMode && territory && dr.pts.length) drawShapeDraft(ctx, dr.pts, dr.kind === 'poly' ? h : null, L.look.select, dr.kind === 'lasso');
   }, []);
@@ -510,41 +543,80 @@ export default function GmMapSection() {
 
   // ---------- воркер ----------
 
-  const post = useCallback((req) => {
-    if (running.current) {
-      pending.current = req;
-      return;
-    }
+  // Черга: щонайбільше один повний запит і одна латка мазка чекають, поки воркер зайнятий;
+  // латки, що чекають, зливаються в одну (прямокутники об'єднуються), повний — першим.
+  const send = useCallback((req) => {
     running.current = true;
-    setBusy(true);
+    if (req.type !== 'stroke') setBusy(true);
     workerRef.current.postMessage(req);
   }, []);
+  const post = useCallback((req) => {
+    const q = pending.current;
+    if (!running.current) {
+      send(req);
+      return;
+    }
+    if (req.type === 'stroke') q.stroke = q.stroke ? { ...req, rect: unionRect(q.stroke.rect, req.rect) } : req;
+    else if (req.type === 'pick') q.pick = req;
+    else q.full = req;
+  }, [send]);
+
+  // Латка під пензлем: rect — прямокутник у пікселях мапи.
+  const sendStroke = useCallback((rect, heights) => {
+    const base = lastReq.current;
+    if (!base || !rect) return;
+    post({
+      type: 'stroke', id: base.id, rect, seed: base.seed, shares: base.shares, biomeSeed: base.biomeSeed, pal: base.pal, defs: base.defs,
+      paint: { raster: terrRef.current.bio.slice(), ids: live.current.state.paintIds },
+      edits: heights ? terrRef.current.height.slice() : null,
+    });
+  }, [post]);
 
   useEffect(() => {
     const w = new Worker(new URL('../mapgen/worker.js', import.meta.url), { type: 'module' });
     w.onmessage = (ev) => {
       running.current = false;
       const res = ev.data;
-      if (res.id === reqId.current) {
+      if (res.type === 'patch' && baseRef.current) {
+        baseRef.current.getContext('2d').putImageData(new ImageData(res.pixels, res.w, res.h), res.x, res.y);
+        redraw();
+      } else if (res.type === 'full' && res.id > shownId.current) {
+        // Показуємо будь-яку новішу за показану: під час безперервних змін (повзунок)
+        // кожна відповідь уже має новішу в черзі, але все одно ближча до поточного стану.
+        shownId.current = res.id;
         const base = baseRef.current || document.createElement('canvas');
         base.width = res.W;
         base.height = res.H;
-        const bctx = base.getContext('2d');
-        bctx.putImageData(new ImageData(res.pixels, res.W, res.H), 0, 0);
-        drawRivers(bctx, res.rivers, live.current.water.river);
-        drawCoastDash(bctx, { data: res.land, GW: res.GW, GH: res.GH }, live.current.look.coastDash);
-        const mk = marksRef.current;
-        if (mk && mk.id === res.id) drawMarks(bctx, res.marks, mk.kinds, mk.mtn);
+        base.getContext('2d').putImageData(new ImageData(res.pixels, res.W, res.H), 0, 0);
+        const over = overlayRef.current || document.createElement('canvas');
+        over.width = res.W;
+        over.height = res.H;
+        const octx = over.getContext('2d');
+        drawRivers(octx, res.rivers, live.current.water.river);
+        drawCoastDash(octx, { data: res.land, GW: res.GW, GH: res.GH }, live.current.look.coastDash);
+        const mk = marksRef.current.get(res.id);
+        for (const k of marksRef.current.keys()) if (k <= res.id) marksRef.current.delete(k);
+        if (mk) drawMarks(octx, res.marks, mk.kinds, mk.mtn);
         actualRef.current = res.actual || {};
         baseRef.current = base;
+        overlayRef.current = over;
         landRef.current = { data: res.land, GW: res.GW, GH: res.GH };
         gridRef.current = res.grid;
         redraw();
+        // Повна мапа прийшла посеред мазка — вона ще без нього: перемалювати весь мазок.
+        const k = dragRef.current?.kind;
+        if ((k === 'height' || k === 'bio') && strokeBox.current) sendStroke(strokeBox.current, k === 'height');
       }
-      if (pending.current) {
-        const next = pending.current;
-        pending.current = null;
-        post(next);
+      if (res.type === 'pick' && res.id) {
+        setBioBrush(res.id);
+        setBioTool('brush');
+      }
+      const q = pending.current;
+      const slot = ['full', 'stroke', 'pick'].find((k) => q[k]);
+      if (slot) {
+        const next = q[slot];
+        q[slot] = null;
+        send(next);
       } else {
         setBusy(false);
       }
@@ -553,14 +625,14 @@ export default function GmMapSection() {
     return () => {
       w.terminate();
       running.current = false;
-      pending.current = null;
+      pending.current = { full: null, stroke: null, pick: null };
     };
-  }, [post, redraw]);
+  }, [send, redraw, sendStroke]);
 
   const genKey = JSON.stringify([state.seed, state.shape, state.look, state.shares, state.styles, state.custom, state.water, state.biomeSeed, state.paintIds, bioTick, state.gen, heightTick, state.dry,
     state.decor.fill, state.decor.marks, state.decor.edges, state.decor.mountains, state.decor.size, state.decor.density]);
   useEffect(() => {
-    const t = setTimeout(() => {
+    const build = (quick) => {
       const pal = {
         seaShallow: hexRgb(water.seaShallow),
         seaDeep: hexRgb(water.seaDeep),
@@ -589,21 +661,31 @@ export default function GmMapSection() {
       });
       reqId.current += 1;
       const d = state.decor;
-      marksRef.current = {
-        id: reqId.current,
+      marksRef.current.set(reqId.current, {
         kinds: biomes.map((b) => {
           const s = styleOf(b.id);
           return { symbol: s.symbol, ...biomeFace(look, s) };
         }),
         mtn: mountainColors(look),
-      };
+      });
       const marks = { symbols: d.marks === 'symbols', mountains: d.mountains, size: d.size / 100, density: d.density / 100 };
       const paint = { raster: terrRef.current.bio.slice(), ids: state.paintIds };
-      post({
-        id: reqId.current, seed: state.seed, shape: state.shape, gen: state.gen, dry: state.dry, edits: terrRef.current.height.slice(), hkey: heightTick,
-        shares: state.shares, pal, defs, biomeSeed: state.biomeSeed, paint, marks,
-      });
-    }, bioPaintingRef.current ? 0 : 250);
+      const req = {
+        type: 'full', quick, id: reqId.current, seed: state.seed, shape: state.shape, gen: state.gen, dry: state.dry, edits: terrRef.current.height.slice(), hkey: heightTick,
+        pkey: bioTick, shares: state.shares, pal, defs, biomeSeed: state.biomeSeed, paint, marks,
+      };
+      lastReq.current = req;
+      post(req);
+    };
+    // Після мазка — одразу повна мапа. Інакше — швидкий перегляд (пів роздільності) одразу
+    // (черга воркера тримає лише останній), повна — коли зміни (повзунок, колір) на мить припиняться.
+    if (fastRef.current || !baseRef.current) {
+      fastRef.current = false;
+      build(false);
+      return undefined;
+    }
+    build(true);
+    const t = setTimeout(() => build(false), 250);
     return () => clearTimeout(t);
   }, [genKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -994,8 +1076,30 @@ export default function GmMapSection() {
   };
 
   const onDown = (e) => {
+    if (e.button === 1 || (e.button === 0 && spaceDown)) {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      panRef.current = { sx: e.clientX, sy: e.clientY, x: view.x, y: view.y };
+      return;
+    }
     if (e.button !== 0) return;
     const p = toMap(e);
+    // Alt+клік — піпетка: біом, фракція чи зона з мапи.
+    if (e.altKey) {
+      e.preventDefault();
+      if (tab === 'biomes' && lastReq.current) {
+        const b = lastReq.current;
+        post({ type: 'pick', x: p.x, y: p.y, seed: b.seed, shares: b.shares, biomeSeed: b.biomeSeed, defs: b.defs, paint: { raster: terrRef.current.bio.slice(), ids: state.paintIds } });
+      } else if (tab === 'factions' || tab === 'zones') {
+        const v = terrRef.current[tab][Math.floor(p.y / TR) * TW + Math.floor(p.x / TR)];
+        if (v && state[tab].some((f) => f.id === v)) {
+          if (tab === 'zones') setZoneActive(v);
+          else setActive(v);
+          setErase(false);
+        }
+      }
+      return;
+    }
     if (tab === 'factions' || tab === 'zones') {
       const cur = tab === 'zones' ? zoneActive : active;
       const value = erase ? 0 : cur;
@@ -1026,19 +1130,19 @@ export default function GmMapSection() {
     } else if (tab === 'relief') {
       e.currentTarget.setPointerCapture(e.pointerId);
       hist.current.barrier = true;
-      bioPaintingRef.current = true;
       dragRef.current = { kind: 'height', start: terrRef.current.height.slice(), target: heightAt(p), x: p.x, y: p.y };
       heightDab(p, dragRef.current);
-      setHeightTick((n) => n + 1);
+      strokeBox.current = segRect(p.x, p.y, p.x, p.y, brush, HEIGHT_PAD);
+      sendStroke(strokeBox.current, true);
     } else if (tab === 'biomes' && bioTool !== 'off') {
       const value = bioTool === 'erase' ? 0 : paintValue(bioBrush);
       if (value == null) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       hist.current.barrier = true;
-      bioPaintingRef.current = true;
       dragRef.current = { kind: 'bio', value, x: p.x, y: p.y };
       paintStroke(terrRef.current.bio, p.x, p.y, p.x, p.y, brush, value);
-      setBioTick((n) => n + 1);
+      strokeBox.current = segRect(p.x, p.y, p.x, p.y, brush, BIO_PAD);
+      sendStroke(strokeBox.current, false);
     } else if (tab === 'labels') {
       // Без цього mousedown забирає фокус із поля НАЗВА, яке щойно отримало його.
       e.preventDefault();
@@ -1059,6 +1163,11 @@ export default function GmMapSection() {
   };
 
   const onMove = (e) => {
+    const pan = panRef.current;
+    if (pan) {
+      setView((v) => clampView({ ...v, x: pan.x + e.clientX - pan.sx, y: pan.y + e.clientY - pan.sy }));
+      return;
+    }
     const p = toMap(e);
     const d = dragRef.current;
     if (tab === 'factions' || tab === 'zones' || tab === 'relief' || (tab === 'biomes' && bioTool !== 'off')) {
@@ -1074,9 +1183,11 @@ export default function GmMapSection() {
         if (dist >= step) {
           const n = Math.floor(dist / step);
           for (let k = 1; k <= n; k++) heightDab({ x: d.x + ((p.x - d.x) * k) / n, y: d.y + ((p.y - d.y) * k) / n }, d);
+          const r = segRect(d.x, d.y, p.x, p.y, brush, HEIGHT_PAD);
+          strokeBox.current = unionRect(strokeBox.current, r);
+          sendStroke(r, true);
           d.x = p.x;
           d.y = p.y;
-          setHeightTick((t) => t + 1);
         }
       } else if (d?.kind === 'paint') {
         paintStroke(terrRef.current[d.layer], d.x, d.y, p.x, p.y, brush, d.value);
@@ -1084,9 +1195,11 @@ export default function GmMapSection() {
         d.y = p.y;
       } else if (d?.kind === 'bio') {
         paintStroke(terrRef.current.bio, d.x, d.y, p.x, p.y, brush, d.value);
+        const r = segRect(d.x, d.y, p.x, p.y, brush, BIO_PAD);
+        strokeBox.current = unionRect(strokeBox.current, r);
+        sendStroke(r, false);
         d.x = p.x;
         d.y = p.y;
-        setBioTick((n) => n + 1);
       }
       redraw();
     } else if (d?.kind === 'label') {
@@ -1095,9 +1208,24 @@ export default function GmMapSection() {
   };
 
   const onUp = () => {
+    if (panRef.current) {
+      panRef.current = null;
+      return;
+    }
     if (dragRef.current?.kind === 'paint') setTerrTick((n) => n + 1);
     if (dragRef.current?.kind === 'lasso') finishShape(dragRef.current.value);
-    bioPaintingRef.current = false;
+    // Кінець мазка: латки, що чекають, уже не потрібні — повна мапа (з річками й значками).
+    const k = dragRef.current?.kind;
+    if (k === 'height' || k === 'bio') {
+      pending.current.stroke = null;
+      strokeBox.current = null;
+      fastRef.current = true;
+      // Історія: кінець мазка — той самий крок, що й його початок (зміни посеред мазка,
+      // як новий біом у paintIds, уже відкрили крок).
+      hist.current.lastAt = Date.now();
+      if (k === 'height') setHeightTick((n) => n + 1);
+      else setBioTick((n) => n + 1);
+    }
     dragRef.current = null;
   };
 
@@ -1120,6 +1248,89 @@ export default function GmMapSection() {
     hoverRef.current = null;
     redraw();
   };
+
+  // Зсув не дає мапі відірватися від країв рамки.
+  const clampView = (v) => {
+    const st = stageRef.current;
+    if (!st || v.z <= 1) return { z: 1, x: 0, y: 0 };
+    const w = st.clientWidth;
+    const h = st.clientHeight;
+    return { z: v.z, x: Math.min(0, Math.max(w * (1 - v.z), v.x)), y: Math.min(0, Math.max(h * (1 - v.z), v.y)) };
+  };
+  useEffect(() => {
+    const st = stageRef.current;
+    if (!st) return undefined;
+    const wheel = (e) => {
+      e.preventDefault();
+      const r = st.getBoundingClientRect();
+      const cx = e.clientX - r.left;
+      const cy = e.clientY - r.top;
+      setView((v) => {
+        const z = Math.min(8, Math.max(1, v.z * Math.exp(-e.deltaY * 0.0015)));
+        // Точка під курсором лишається на місці.
+        return clampView({ z, x: cx - ((cx - v.x) * z) / v.z, y: cy - ((cy - v.y) * z) / v.z });
+      });
+    };
+    st.addEventListener('wheel', wheel, { passive: false });
+    return () => st.removeEventListener('wheel', wheel);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Клавіші інструментів (за фізичною клавішею, тож працюють і в українській розкладці):
+  // [ ] — розмір пензля, 1–9 — біом (з тих, що є на мапі) / фракція / зона / дія рельєфу,
+  // E — гумка, пробіл — пересування мапи.
+  useEffect(() => {
+    const down = (e) => {
+      if (isField(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      const L = live.current;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (!e.repeat) setSpaceDown(true);
+        return;
+      }
+      if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
+        const max = L.tab === 'relief' ? 240 : 160;
+        setBrush((b) => Math.min(max, Math.max(8, Math.round(e.code === 'BracketRight' ? b * 1.25 : b / 1.25))));
+        return;
+      }
+      if (e.code === 'KeyE') {
+        if (L.tab === 'biomes' && L.bioTool !== 'off') setBioTool((t) => (t === 'erase' ? 'brush' : 'erase'));
+        else if (L.tab === 'factions' || L.tab === 'zones') setErase((v) => !v);
+        return;
+      }
+      const m = e.code.match(/^Digit([1-9])$/);
+      if (!m) return;
+      const n = Number(m[1]) - 1;
+      if (L.tab === 'biomes' && L.bioTool !== 'off') {
+        const used = L.biomes.filter((b) => (L.state.shares[b.id] || 0) > 0 || L.state.paintIds.includes(b.id));
+        if (used[n]) {
+          setBioBrush(used[n].id);
+          setBioTool('brush');
+        }
+      } else if (L.tab === 'factions' || L.tab === 'zones') {
+        const f = L.state[L.tab][n];
+        if (f) {
+          if (L.tab === 'zones') setZoneActive(f.id);
+          else setActive(f.id);
+          setErase(false);
+        }
+      } else if (L.tab === 'relief') {
+        const t = ['raise', 'lower', 'flatten', 'smooth'][n];
+        if (t) setHTool(t);
+      }
+    };
+    const up = (e) => {
+      if (e.code === 'Space') setSpaceDown(false);
+    };
+    const blur = () => setSpaceDown(false);
+    document.addEventListener('keydown', down);
+    document.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => {
+      document.removeEventListener('keydown', down);
+      document.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+    };
+  }, []);
 
   // Клавіші поза полями вводу: Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y; Delete — вибрана позначка.
   useEffect(() => {
@@ -1352,18 +1563,22 @@ export default function GmMapSection() {
             <button type="button" className="btn-ghost" onClick={downloadLayers} disabled={busy}>ЕКСПОРТ ШАРІВ</button>
           </div>
           <div className={`ss-mapgen-view${busy ? ' busy' : ''}`}>
-            <canvas
-              ref={canvasRef}
-              width={W}
-              height={H}
-              className={interactive ? 'tool' : ''}
-              onPointerDown={onDown}
-              onPointerMove={onMove}
-              onPointerUp={onUp}
-              onPointerCancel={onUp}
-              onPointerLeave={onLeave}
-              onDoubleClick={onDouble}
-            />
+            <div className={`ss-mapgen-stage${spaceDown ? ' pan' : ''}`} ref={stageRef}>
+              <canvas
+                ref={canvasRef}
+                width={W}
+                height={H}
+                className={interactive ? 'tool' : ''}
+                style={view.z > 1 ? { transform: `translate(${view.x}px, ${view.y}px) scale(${view.z})` } : undefined}
+                onAuxClick={(e) => e.preventDefault()}
+                onPointerDown={onDown}
+                onPointerMove={onMove}
+                onPointerUp={onUp}
+                onPointerCancel={onUp}
+                onPointerLeave={onLeave}
+                onDoubleClick={onDouble}
+              />
+            </div>
           </div>
         </Panel>
       </div>

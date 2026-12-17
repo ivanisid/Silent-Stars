@@ -506,7 +506,8 @@ export function hitLabel(boxes, x, y) {
   return null;
 }
 
-export function drawBrush(ctx, x, y, r, color) {
+// mark — дія пензля висот у центрі: raise «+», lower «−», flatten «=», smooth «~».
+export function drawBrush(ctx, x, y, r, color, mark = null) {
   ctx.save();
   ctx.setLineDash([5, 4]);
   ctx.lineWidth = 2;
@@ -514,6 +515,31 @@ export function drawBrush(ctx, x, y, r, color) {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.stroke();
+  if (mark) {
+    const k = Math.min(9, r * 0.4);
+    ctx.setLineDash([]);
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (mark === 'raise' || mark === 'lower') {
+      ctx.moveTo(x - k, y);
+      ctx.lineTo(x + k, y);
+      if (mark === 'raise') {
+        ctx.moveTo(x, y - k);
+        ctx.lineTo(x, y + k);
+      }
+    } else if (mark === 'flatten') {
+      ctx.moveTo(x - k, y - k * 0.35);
+      ctx.lineTo(x + k, y - k * 0.35);
+      ctx.moveTo(x - k, y + k * 0.35);
+      ctx.lineTo(x + k, y + k * 0.35);
+    } else {
+      ctx.moveTo(x - k, y);
+      ctx.bezierCurveTo(x - k / 2, y - k * 0.8, x, y - k * 0.8, x, y);
+      ctx.bezierCurveTo(x, y + k * 0.8, x + k / 2, y + k * 0.8, x + k, y);
+    }
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
