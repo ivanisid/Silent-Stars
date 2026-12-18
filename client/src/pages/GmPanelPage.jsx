@@ -9,6 +9,7 @@ import GmShopSection from './GmShopEditor.jsx';
 import GmDocsSection from './GmDocsSection.jsx';
 import GmMapSection from './GmMapSection.jsx';
 import GmSectorSection from './GmSectorSection.jsx';
+import GmCitySection from './GmCitySection.jsx';
 
 function formatDate(iso) {
   if (!iso) return '—';
@@ -219,6 +220,7 @@ export default function GmPanelPage() {
       <button type="button" className={section === 'docs' ? 'on' : ''} onClick={() => setSection('docs')}>ДОКУМЕНТИ</button>
       <button type="button" className={section === 'maps' ? 'on' : ''} onClick={() => setSection('maps')}>МАПИ</button>
       <button type="button" className={section === 'stars' ? 'on' : ''} onClick={() => setSection('stars')}>ЗОРЯНІ МАПИ</button>
+      <button type="button" className={section === 'cities' ? 'on' : ''} onClick={() => setSection('cities')}>МІСТА</button>
     </div>
   );
 
@@ -233,7 +235,7 @@ export default function GmPanelPage() {
           right={<span className="ss-tag gm">ГМ</span>}
         />
         {sectionSeg}
-        {section === 'docs' ? <GmDocsSection /> : section === 'shop' ? <GmShopSection /> : section === 'maps' ? <GmMapSection /> : section === 'stars' ? <GmSectorSection /> : <>
+        {section === 'docs' ? <GmDocsSection /> : section === 'shop' ? <GmShopSection /> : section === 'maps' ? <GmMapSection /> : section === 'stars' ? <GmSectorSection /> : section === 'cities' ? <GmCitySection /> : <>
         <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 11, color: 'var(--text-dim)', letterSpacing: 1 }}>
           <span>ГРАВЦІВ <span style={{ color: 'var(--text-bright)' }}>{groups.length}</span></span>
           <span>ПЕРСОНАЖІВ <span style={{ color: 'var(--text-bright)' }}>{pilots.length}</span></span>
@@ -324,7 +326,7 @@ export default function GmPanelPage() {
       />
 
       {sectionSeg}
-      {section === 'docs' ? <GmDocsSection /> : section === 'shop' ? <GmShopSection /> : section === 'maps' ? <GmMapSection /> : section === 'stars' ? <GmSectorSection /> : <>
+      {section === 'docs' ? <GmDocsSection /> : section === 'shop' ? <GmShopSection /> : section === 'maps' ? <GmMapSection /> : section === 'stars' ? <GmSectorSection /> : section === 'cities' ? <GmCitySection /> : <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <div style={{ fontSize: 11, color: 'var(--text-dim)', letterSpacing: 1 }}>ГРАВЦІВ <span style={{ color: 'var(--text-bright)' }}>{groups.length}</span></div>
         <div style={{ fontSize: 11, color: 'var(--text-dim)', letterSpacing: 1 }}>ПЕРСОНАЖІВ <span style={{ color: 'var(--text-bright)' }}>{pilots.length}</span></div>

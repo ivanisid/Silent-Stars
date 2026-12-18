@@ -175,21 +175,25 @@ function ring(x, y, s, r0, r1, p, th, salt) {
   return { d, r, c: clamp01(th / 2 - Math.abs(d - r) + 0.5) };
 }
 
+// Крок візерунків за замовчуванням (щільність 100 %): елементи рідше, ніж у базових клітинках.
+export const PATTERN_GAP = 1.5;
+
 // noise — функція шуму (x, y) → -1..1, потрібна візерункам-тріщинам.
-export function patternCov(type, x, y, noise) {
+// g — множник кроку між елементами (більше — рідше); розмір елементів задає масштаб x, y.
+export function patternCov(type, x, y, noise, g = PATTERN_GAP) {
   switch (type) {
     case 'stipple':
-      return dot(x, y, 5, 1.25, true);
+      return dot(x, y, 5 * g, 1.25, true);
     case 'dense':
-      return dot(x, y, 4, 1.2, true);
+      return dot(x, y, 4 * g, 1.2, true);
     case 'sparse':
-      return jdot(x, y, 10, 1.1, 1.7, 0.55, 11);
+      return jdot(x, y, 10 * g, 1.1, 1.7, 0.55, 11);
     case 'xeno':
-      return jdot(x, y, 6, 1, 1.9, 0.85, 13);
+      return jdot(x, y, 6 * g, 1, 1.9, 0.85, 13);
     case 'blobs':
-      return jdot(x, y, 11, 1.6, 3.6, 0.8, 17);
+      return jdot(x, y, 11 * g, 1.6, 3.6, 0.8, 17);
     case 'tufts': {
-      const s = 9;
+      const s = 9 * g;
       const j = Math.floor(y / s);
       const ox = j & 1 ? s / 2 : 0;
       const u = ((x - ox) % s + s) % s - s / 2;
@@ -198,7 +202,7 @@ export function patternCov(type, x, y, noise) {
       return clamp01(0.6 - Math.abs(Math.abs(u) - (2 - v) * 0.5) + 0.5) * (Math.abs(u) <= 2.2 ? 1 : 0);
     }
     case 'conifer': {
-      const s = 7;
+      const s = 7 * g;
       const j = Math.floor(y / s);
       const ox = j & 1 ? s / 2 : 0;
       const u = ((x - ox) % s + s) % s - s / 2;
@@ -208,7 +212,7 @@ export function patternCov(type, x, y, noise) {
     }
     case 'dashes':
     case 'marsh': {
-      const s = type === 'marsh' ? 7 : 11;
+      const s = (type === 'marsh' ? 7 : 11) * g;
       const len = type === 'marsh' ? 4.5 : 3.5;
       const hy = s * 0.6;
       const j = Math.floor(y / hy);
@@ -219,11 +223,11 @@ export function patternCov(type, x, y, noise) {
       return clamp01(0.6 - Math.abs(v) + 0.5);
     }
     case 'dunes':
-      return line(y + 3 * Math.sin(x * 0.11 + Math.floor(y / 9) * 1.7), 9, 1);
+      return line(y + 3 * Math.sin(x * 0.11 + Math.floor(y / (9 * g)) * 1.7), 9 * g, 1);
     case 'hatch':
-      return line((x + y) * 0.7071, 6, 0.9);
+      return line((x + y) * 0.7071, 6 * g, 0.9);
     case 'fields': {
-      const s = 14;
+      const s = 14 * g;
       return Math.max(line(x, s, 0.9), line(y, s, 0.9));
     }
     case 'blocks': {
@@ -232,11 +236,11 @@ export function patternCov(type, x, y, noise) {
       const j = Math.floor(y / s);
       const u = x - i * s;
       const v = y - j * s;
-      if (hash2(i, j, 5) < 0.2) return 0;
+      if (hash2(i, j, 5) < 1 - 0.8 / (g * g)) return 0;
       return u >= 1 && u < s - 1.5 && v >= 1 && v < s - 1.5 ? 0.7 : 0;
     }
     case 'ruins': {
-      const s = 12;
+      const s = 12 * g;
       const i = Math.floor(x / s);
       const j = Math.floor(y / s);
       let c = 0;
@@ -245,7 +249,7 @@ export function patternCov(type, x, y, noise) {
       return c;
     }
     case 'crosses': {
-      const s = 12;
+      const s = 12 * g;
       const j = Math.floor(y / s);
       const ox = j & 1 ? s / 2 : 0;
       const u = Math.abs(((x - ox) % s + s) % s - s / 2);
@@ -254,7 +258,7 @@ export function patternCov(type, x, y, noise) {
       return a ? 1 : 0;
     }
     case 'triangles': {
-      const s = 11;
+      const s = 11 * g;
       const j = Math.floor(y / s);
       const ox = j & 1 ? s / 2 : 0;
       const u = ((x - ox) % s + s) % s - s / 2;
@@ -263,23 +267,23 @@ export function patternCov(type, x, y, noise) {
       return clamp01((v + 3) * 0.5 - Math.abs(u) + 0.5);
     }
     case 'craters': {
-      const r = ring(x, y, 20, 2.5, 6.5, 0.75, 1.1, 21);
+      const r = ring(x, y, 20 * g, 2.5, 6.5, 0.75, 1.1, 21);
       if (!r) return 0;
       return Math.max(r.c, r.d < r.r ? 0.25 : 0);
     }
     case 'rings': {
-      const r = ring(x, y, 24, 5, 8, 0.8, 1, 31);
+      const r = ring(x, y, 24 * g, 5, 8, 0.8, 1, 31);
       if (!r) return 0;
       return Math.max(r.c, clamp01(0.5 - Math.abs(r.d - r.r * 0.5) + 0.5));
     }
     case 'glass':
-      return noise ? clamp01((0.045 - Math.abs(noise(x * 0.025, y * 0.025))) * 30) : 0;
+      return noise ? clamp01((0.045 - Math.abs(noise((x * 0.025) / g, (y * 0.025) / g))) * 30) : 0;
     case 'lava':
-      return noise ? clamp01((0.04 - Math.abs(noise(x * 0.018 + 40, y * 0.018))) * 30) : 0;
+      return noise ? clamp01((0.04 - Math.abs(noise((x * 0.018) / g + 40, (y * 0.018) / g))) * 30) : 0;
     case 'icecracks':
-      return noise ? 0.6 * clamp01((0.03 - Math.abs(noise(x * 0.015 + 90, y * 0.015))) * 40) : 0;
+      return noise ? 0.6 * clamp01((0.03 - Math.abs(noise((x * 0.015) / g + 90, (y * 0.015) / g))) * 40) : 0;
     case 'polygons':
-      return noise ? 0.8 * clamp01((0.05 - Math.abs(noise(x * 0.06 + 70, y * 0.06))) * 25) : 0;
+      return noise ? 0.8 * clamp01((0.05 - Math.abs(noise((x * 0.06) / g + 70, (y * 0.06) / g))) * 25) : 0;
     default:
       return 0;
   }

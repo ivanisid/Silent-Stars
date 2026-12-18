@@ -413,7 +413,7 @@ export function DecorPanel({ look, setLook, decor: d, setDecor, reset }) {
             <span className="lbl">ПОЗНАЧЕННЯ</span>
             <Pick label="ПОЗНАЧЕННЯ" value={d.marks} onChange={(v) => setDecor({ marks: v })} options={[{ id: 'symbols', label: 'ЗНАЧКИ' }, { id: 'texture', label: 'ВІЗЕРУНКИ' }, { id: 'none', label: 'БЕЗ ПОЗНАЧЕНЬ' }]} />
           </div>
-          {(d.marks === 'symbols' || d.mountains) && (
+          {(d.marks !== 'none' || d.mountains) && (
             <>
               <Range label="РОЗМІР" value={d.size} min={60} max={200} onChange={(v) => setDecor({ size: v })} />
               <Range label="ЩІЛЬНІСТЬ" value={d.density} min={30} max={250} onChange={(v) => setDecor({ density: v })} />
@@ -704,9 +704,11 @@ export function MapsBar({
         <button type="button" className={listOpen ? 'btn' : 'btn-ghost'} onClick={() => setListOpen(!listOpen)} aria-expanded={listOpen}>
           ЗБЕРЕЖЕНІ · {maps.length}
         </button>
-        <button type="button" className={presetsOpen ? 'btn' : 'btn-ghost'} onClick={() => setPresetsOpen(!presetsOpen)} aria-expanded={presetsOpen}>
-          ПРЕСЕТИ · {presets.length}
-        </button>
+        {presets && (
+          <button type="button" className={presetsOpen ? 'btn' : 'btn-ghost'} onClick={() => setPresetsOpen(!presetsOpen)} aria-expanded={presetsOpen}>
+            ПРЕСЕТИ · {presets.length}
+          </button>
+        )}
         <button type="button" className="btn-ghost" onClick={onNew}>НОВА</button>
         {mapId && <button type="button" className="btn-danger" onClick={onDelete}>ВИДАЛИТИ</button>}
       </div>
@@ -721,7 +723,7 @@ export function MapsBar({
           ))}
         </div>
       )}
-      {presetsOpen && (
+      {presets && presetsOpen && (
         <>
           <form className="row" onSubmit={(e) => { e.preventDefault(); onSavePreset(); }}>
             <span className="lbl">ПРЕСЕТ</span>

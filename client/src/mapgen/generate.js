@@ -8,7 +8,7 @@
 //    (ціна на біом підбирається ітеративно), межі клітинок викривлені шумом.
 // 4. Растр W×H: смуги висот, колір біому, візерунок, вода, лінія берега.
 
-import { SYMBOL_BY_ID, VEG_PATTERNS, hash2, patternCov } from './biomes.js';
+import { PATTERN_GAP, SYMBOL_BY_ID, VEG_PATTERNS, hash2, patternCov } from './biomes.js';
 import { fbm, rng, simplex } from './noise.js';
 
 // Версія генератора, з якою збережено мапу (data.gen). Якщо алгоритм рельєфу зміниться,
@@ -820,6 +820,9 @@ export function render(T, biomes, pal, defs, win = null, step = 1) {
   const inks = defs.map((b) => pal.biomes[b.id].ink);
   const veg = defs.map((b) => VEG_PATTERNS.has(b.pattern));
   const crackNoise = simplex(rng((T.seed + 5) >>> 0));
+  // Візерунки: pal.patternSize — розмір елементів, pal.patternGap — крок між ними.
+  const pSize = pal.patternSize > 0 ? pal.patternSize : 1;
+  const pGap = pal.patternGap > 0 ? pal.patternGap : PATTERN_GAP;
   // Густі ізолінії (pal.contourStep — крок у частках висоти R) замість смуг BANDS.
   const cstep = flat && pal.contourStep > 0 ? pal.contourStep : 0;
   const parcels = flat && pal.parcels ? pal.parcels : null;
@@ -899,7 +902,7 @@ export function render(T, biomes, pal, defs, win = null, step = 1) {
               }
             }
           } else if (texture && b.pattern && (!veg[bi] || band <= VEG_MAX_BAND)) {
-            const cov = patternCov(b.pattern, x, y, crackNoise);
+            const cov = patternCov(b.pattern, x / pSize, y / pSize, crackNoise, pGap);
             if (cov > 0) col = mix(col, inks[bi], cov * 0.85);
           }
         }
