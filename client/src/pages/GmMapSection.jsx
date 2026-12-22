@@ -12,7 +12,7 @@ import { DECOR, drawCompass, drawFrame, drawGridX, drawLegend, drawScale, drawTi
 import { drawMarks } from '../mapgen/symbols.js';
 import { BiomesPanel, DecorPanel, FactionsPanel, LOOKS, ReliefPanel, LabelsPanel, MapsBar, WATER_KEYS, WaterPanel } from './gmmap/panels.jsx';
 
-// ГМ-панель → МАПИ: генератор континентів і редактор шарів.
+// TOOLS → МАПИ: генератор континентів і редактор шарів.
 // Рельєф, біоми й вода рахуються у воркері (mapgen/worker.js) → базовий растр + річки.
 // Поверх — шари ФРАКЦІЇ і ЗОНИ (території пензлем із власним виглядом: прозорість, візерунок
 // заливки, контур; назва в найглибшій точці території), ПОЗНАЧКИ (міста, точки, підписи), сітка.
@@ -25,10 +25,10 @@ import { BiomesPanel, DecorPanel, FactionsPanel, LOOKS, ReliefPanel, LabelsPanel
 // ЕКСПОРТ ШАРІВ — ZIP: рельєф, прозорі PNG фракцій, зон, позначок і оформлення, map.json.
 //
 // Мапа — це дані, а не картинка: seed і параметри генератора, кольори/візерунки біомів,
-// власні біоми, вода, фракції, растр територій, позначки. Вони зберігаються в gm_maps
-// (Supabase) і відкриваються знову для редагування; PNG — лише експорт. Чернетка поточної
+// власні біоми, вода, фракції, растр територій, позначки. Вони зберігаються в user_maps
+// (Supabase, лише для власника) і відкриваються знову для редагування; PNG — лише експорт. Чернетка поточної
 // мапи живе в localStorage, тож незбережене не губиться при перезавантаженні. Збережена
-// мапа далі зберігається сама (як документи ГМів).
+// мапа далі зберігається сама.
 //
 // Історія змін (ВІДМІНИТИ / ПОВТОРИТИ, Ctrl+Z / Ctrl+Shift+Z): знімок даних мапи на кожну
 // зміну; мазок пензля й перетягування позначки — один крок, швидкі зміни поспіль (повзунок,
@@ -820,7 +820,7 @@ export default function GmMapSection() {
 
   const refreshList = useCallback(async () => {
     try {
-      setMaps(await api.listGmMaps());
+      setMaps(await api.listUserMaps());
     } catch (err) {
       setError(err.message);
     }
@@ -831,7 +831,7 @@ export default function GmMapSection() {
 
   const refreshPresets = useCallback(async () => {
     try {
-      setPresets(await api.listGmMaps('preset'));
+      setPresets(await api.listUserMaps('preset'));
     } catch (err) {
       setError(err.message);
     }
@@ -852,7 +852,7 @@ export default function GmMapSection() {
       if (!ok) return;
     }
     try {
-      await api.saveGmMap({ id: same?.id ?? null, title, data: presetOf(live.current.state), preview: makePreview() });
+      await api.saveUserMap({ id: same?.id ?? null, title, data: presetOf(live.current.state), preview: makePreview() });
       setError('');
       setPresetName('');
       refreshPresets();
@@ -863,7 +863,7 @@ export default function GmMapSection() {
 
   const applyPreset = async (id) => {
     try {
-      const p = await api.getGmMap(id);
+      const p = await api.getUserMap(id);
       setState((s) => withPreset(s, p.data));
       setError('');
     } catch (err) {
@@ -872,10 +872,10 @@ export default function GmMapSection() {
   };
 
   const deletePreset = async (p) => {
-    const ok = await ask({ title: 'ВИДАЛИТИ ПРЕСЕТ', question: `Видалити пресет «${p.title}» для всіх ГМів?`, tone: 'danger', yesLabel: 'ВИДАЛИТИ' });
+    const ok = await ask({ title: 'ВИДАЛИТИ ПРЕСЕТ', question: `Видалити пресет «${p.title}»?`, tone: 'danger', yesLabel: 'ВИДАЛИТИ' });
     if (!ok) return;
     try {
-      await api.deleteGmMap(p.id);
+      await api.deleteUserMap(p.id);
       refreshPresets();
     } catch (err) {
       setError(err.message);
@@ -889,7 +889,7 @@ export default function GmMapSection() {
     setSaving(true);
     dirty.current = false;
     try {
-      const r = await api.saveGmMap({
+      const r = await api.saveUserMap({
         id: L.meta.mapId,
         title: L.meta.title,
         data: toData(L.state, terrRef.current),
@@ -961,7 +961,7 @@ export default function GmMapSection() {
     }
     if (!(await leaveCurrent())) return;
     try {
-      const m = await api.getGmMap(id);
+      const m = await api.getUserMap(id);
       load(fromData(m.data), { mapId: m.id, title: m.title });
       setListOpen(false);
     } catch (err) {
@@ -976,10 +976,10 @@ export default function GmMapSection() {
 
   const deleteMap = async () => {
     if (!meta.mapId) return;
-    const ok = await ask({ title: 'ВИДАЛИТИ МАПУ', question: `Видалити мапу «${meta.title}» для всіх ГМів?`, tone: 'danger', yesLabel: 'ВИДАЛИТИ' });
+    const ok = await ask({ title: 'ВИДАЛИТИ МАПУ', question: `Видалити мапу «${meta.title}»?`, tone: 'danger', yesLabel: 'ВИДАЛИТИ' });
     if (!ok) return;
     try {
-      await api.deleteGmMap(meta.mapId);
+      await api.deleteUserMap(meta.mapId);
       load(fromData(null), { mapId: null, title: '' });
       refreshList();
     } catch (err) {
