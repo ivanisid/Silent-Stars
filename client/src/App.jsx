@@ -9,6 +9,7 @@ import GmPanelPage from './pages/GmPanelPage.jsx';
 import BoardPage from './pages/BoardPage.jsx';
 import ReservesPage from './pages/ReservesPage.jsx';
 import RulesPage from './pages/RulesPage.jsx';
+import ToolsPage from './pages/ToolsPage.jsx';
 
 function RequireAuth({ children }) {
   const { isAuthed, ready } = useAuth();
@@ -67,6 +68,14 @@ export default function App() {
         element={
           <RequireAuth>
             <RulesPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/tools"
+        element={
+          <RequireAuth>
+            <ToolsPage />
           </RequireAuth>
         }
       />

@@ -7,9 +7,9 @@ import {
 } from '../mapgen/city.js';
 import { ColorField, MapsBar } from './gmmap/panels.jsx';
 
-// ГМ-панель → МІСТА: генератор мап міст (план згори). Місто відтворюється з seed і
+// TOOLS → МІСТА: генератор мап міст (план згори). Місто відтворюється з seed і
 // параметрів (mapgen/city.js); зберігаються лише вони, стиль і власні кольори.
-// Мапа — у gm_maps (data.kind = 'city'); чернетка — у localStorage; історія змін,
+// Мапа — у user_maps (data.kind = 'city', лише для власника); чернетка — у localStorage; історія змін,
 // автозбереження збереженої мапи, експорт PNG.
 
 const STORE = 'ss-city';
@@ -82,7 +82,7 @@ function readPalette(look) {
   return pal;
 }
 
-// Кольори, які ГМ може змінити поверх стилю.
+// Кольори, які можна змінити поверх стилю.
 // Показуються лише ті, що є у стилі (не none); у стилі ЕПОХИ будівлі мають кольори за віком.
 const COLOR_KEYS = [
   { k: 'land', label: 'СУША' },
@@ -275,7 +275,7 @@ export default function GmCitySection() {
 
   const refreshList = useCallback(async () => {
     try {
-      setMaps(await api.listGmMaps('city'));
+      setMaps(await api.listUserMaps('city'));
     } catch (err) {
       setError(err.message);
     }
@@ -291,7 +291,7 @@ export default function GmCitySection() {
     setSaving(true);
     dirty.current = false;
     try {
-      const r = await api.saveGmMap({ id: L.meta.mapId, title: L.meta.title, data: toData(L.state), preview: makePreview() });
+      const r = await api.saveUserMap({ id: L.meta.mapId, title: L.meta.title, data: toData(L.state), preview: makePreview() });
       setError('');
       setSavedAt(clock());
       if (!L.meta.mapId) setMeta((m) => ({ ...m, mapId: r.id }));
@@ -343,7 +343,7 @@ export default function GmCitySection() {
     }
     if (!(await leaveCurrent())) return;
     try {
-      const m = await api.getGmMap(id);
+      const m = await api.getUserMap(id);
       load(fromData(m.data), { mapId: m.id, title: m.title });
       setListOpen(false);
     } catch (err) {
@@ -358,10 +358,10 @@ export default function GmCitySection() {
 
   const deleteMap = async () => {
     if (!meta.mapId) return;
-    const ok = await ask({ title: 'ВИДАЛИТИ МАПУ', question: `Видалити мапу «${meta.title}» для всіх ГМів?`, tone: 'danger', yesLabel: 'ВИДАЛИТИ' });
+    const ok = await ask({ title: 'ВИДАЛИТИ МАПУ', question: `Видалити мапу «${meta.title}»?`, tone: 'danger', yesLabel: 'ВИДАЛИТИ' });
     if (!ok) return;
     try {
-      await api.deleteGmMap(meta.mapId);
+      await api.deleteUserMap(meta.mapId);
       load(blank(), { mapId: null, title: '' });
       refreshList();
     } catch (err) {

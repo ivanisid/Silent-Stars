@@ -743,8 +743,8 @@ export const api = {
     return { ok: true };
   },
 
-  // Мапи континентів (ГМ-панель → МАПИ), таблиця gm_maps: дані для редагування + прев'ю.
-  // kind: null — мапи континентів (без data.kind), 'sector' — мапи секторів (ЗОРЯНІ МАПИ).
+  // Мапи секторів (ГМ-панель → ЗОРЯНІ МАПИ), таблиця gm_maps: дані для редагування + прев'ю,
+  // спільні для ГМів. kind: 'sector'.
   listGmMaps: async (kind = null) => {
     let q = supabase.from('gm_maps').select('id, title, preview, updated_at');
     q = kind ? q.eq('data->>kind', kind) : q.is('data->>kind', null);
@@ -775,6 +775,42 @@ export const api = {
 
   deleteGmMap: async (id) => {
     const { data, error } = await supabase.from('gm_maps').delete().eq('id', id).select('id');
+    if (error) throw new Error(error.message);
+    if (!data || data.length === 0) throw new Error('Мапу не видалено. Оновіть сторінку.');
+    return { ok: true };
+  },
+
+  // Особисті мапи (TOOLS → МАПИ, МІСТА), таблиця user_maps: кожен бачить лише свої.
+  // kind: null — мапи континентів, 'preset' — пресети, 'city' — мапи міст.
+  listUserMaps: async (kind = null) => {
+    let q = supabase.from('user_maps').select('id, title, preview, updated_at');
+    q = kind ? q.eq('data->>kind', kind) : q.is('data->>kind', null);
+    const { data, error } = await q.order('updated_at', { ascending: false });
+    if (error) throw new Error(error.message);
+    return (data || []).map((m) => ({ id: m.id, title: m.title, preview: m.preview, updatedAt: m.updated_at }));
+  },
+
+  getUserMap: async (id) => {
+    const { data, error } = await supabase.from('user_maps').select('id, title, data, updated_at').eq('id', id).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) throw new Error('Мапу не знайдено. Можливо, її видалили.');
+    return { id: data.id, title: data.title, data: data.data, updatedAt: data.updated_at };
+  },
+
+  saveUserMap: async ({ id, title, data, preview }) => {
+    const row = { title: String(title || '').trim(), data, preview: preview || null };
+    if (!row.title) throw new Error('Вкажіть назву мапи.');
+    const q = id
+      ? supabase.from('user_maps').update(row).eq('id', id).select('id, updated_at')
+      : supabase.from('user_maps').insert(row).select('id, updated_at');
+    const { data: out, error } = await q;
+    if (error) throw new Error(error.message);
+    if (!out || out.length === 0) throw new Error('Мапу не збережено: її видалили або немає доступу.');
+    return { id: out[0].id, updatedAt: out[0].updated_at };
+  },
+
+  deleteUserMap: async (id) => {
+    const { data, error } = await supabase.from('user_maps').delete().eq('id', id).select('id');
     if (error) throw new Error(error.message);
     if (!data || data.length === 0) throw new Error('Мапу не видалено. Оновіть сторінку.');
     return { ok: true };
