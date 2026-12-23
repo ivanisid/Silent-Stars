@@ -438,26 +438,10 @@ export function findAppMechFor(actor, appPilot, taken) {
   return (appPilot?.mechs || []).find((m) => !taken.has(m.id) && norm(m.name) === name);
 }
 
-// ----- Вікно зв'язків -----
+// ----- Ручний вибір актора в хабі -----
 
 // Порядок en: імена акторів здебільшого латинські, кирилиця йде після них; numeric — «Mech 2» перед «Mech 10».
 const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'en', { sensitivity: 'base', numeric: true });
-
-// Пошук у вікні зв'язків: група видима, якщо запит є в імені пілота, імені будь-якого його
-// меха або в підписах вибраних зв'язків. Збіг з пілотом показує всю групу, збіг лише з
-// мехом — пілота і цей мех.
-export function matchGroup(texts, query) {
-  const q = norm(query);
-  if (!q) return { visible: true, rows: texts.map(() => true) };
-  const hit = texts.map((t) => norm(t).includes(q));
-  if (hit[0]) return { visible: true, rows: texts.map(() => true) };
-  const rows = hit.map((h, i) => i === 0 || h);
-  return { visible: hit.some(Boolean), rows };
-}
-
-// ----- Вікно зв'язків від апки -----
-//
-// Вікно йде від пілотів апки: для пілота й кожного його меха ГМ вибирає актора Foundry.
 
 // Актори для списку вибору: «схожі» (ім'я містить одну з підказок — ім'я пілота, позивний,
 // назву меха — або актор уже серед `preferred`) першими, решта — за алфавітом.
@@ -473,38 +457,20 @@ export function suggestActors(actors, hints, preferred = new Set()) {
   return { similar, others };
 }
 
-// Які зв'язки змінити після «Зберегти». pilotChoices — [pilotId, actorId] з рядків пілотів,
-// mechChoices — [pilotId, mechId, actorId] з рядків мехів; pilots/mechs — актори світу
-// ({ id, pilotId, mechId } з прапорців); appPilotIds — пілоти апки, показані у вікні.
-// Актор, зв'язаний з пілотом апки з вікна, але ніде не вибраний, — відв'язується; зв'язаний
-// з пілотом, якого в апці вже немає, — лишається як є. Повертає лише справжні зміни.
-export function resolveLinks({ pilotChoices, mechChoices }, pilots, mechs, appPilotIds) {
-  const pilotWant = new Map(pilotChoices.filter(([, a]) => a).map(([p, a]) => [a, p]));
-  const mechWant = new Map(mechChoices.filter(([, , a]) => a).map(([p, m, a]) => [a, { pilotId: p, mechId: m }]));
-  const changes = [];
-  for (const a of pilots) {
-    const want = pilotWant.has(a.id) ? pilotWant.get(a.id) : (appPilotIds.has(a.pilotId) ? null : a.pilotId ?? null);
-    if ((a.pilotId ?? null) !== want) changes.push({ actorId: a.id, type: 'pilot', pilotId: want });
-  }
-  for (const a of mechs) {
-    const keep = appPilotIds.has(a.pilotId) ? null : { pilotId: a.pilotId ?? null, mechId: a.mechId ?? null };
-    const want = mechWant.get(a.id) ?? keep ?? { pilotId: null, mechId: null };
-    if ((a.pilotId ?? null) !== want.pilotId || (a.mechId ?? null) !== want.mechId) {
-      changes.push({ actorId: a.id, type: 'mech', ...want });
-    }
-  }
-  return changes;
-}
-
-// Мехи пілота апки, для яких «Створити» ще має сенс: є файл COMP/CON, а у світі немає
-// мех-актора, зв'язаного саме з цим мехом цього пілота, або немає жодного актора-пілота
-// цього пілота (його видалили). pilots/mechs — актори світу як { pilotId, mechId }.
-// Імпорт Lancer знаходить наявного мех-актора за ідентифікатором COMP/CON, тож повторне
-// створення пілота не дублює меха.
-export function pendingMechs(p, pilots, mechs) {
-  const hasPilot = pilots.some((a) => a.pilotId === p.id);
-  const linked = new Set(mechs.filter((a) => a.pilotId === p.id).map((a) => a.mechId));
-  return p.mechs.filter((m) => m.hasProfile && (!hasPilot || !linked.has(m.id)));
+// Оновлення актора для ручного зв'язку з хабу. link — { pilotId, mechId?, build? } або null
+// (відв'язати). База попереднього зв'язку скидається; ім'я профілю веде лише актор, створений з
+// апки. Відв'язаний вручну актор має позначку noAutoLink — інакше автозв'язування повернуло б
+// зв'язок наступним циклом.
+export function linkUpdate(type, link) {
+  const f = `flags.${MODULE}.`;
+  return {
+    [`${f}-=base`]: null,
+    [`${f}pilotId`]: link?.pilotId ?? null,
+    ...(type === 'mech'
+      ? { [`${f}mechId`]: link?.mechId ?? null, ...(link ? { [`${f}build`]: int(link.build) } : { [`${f}-=build`]: null }) }
+      : { [`${f}-=profileMechId`]: null }),
+    ...(link ? { [`${f}-=noAutoLink`]: null } : { [`${f}noAutoLink`]: true }),
+  };
 }
 
 // ----- Хаб: версія білду, статуси, знімок стану (docs/compcon-link-spec.md §4–5) -----
@@ -533,8 +499,10 @@ export function buildBaseline(m, actor) {
 
 // Хаб ГМа: гравці (акаунти апки) → їхні пілоти → мехи з актором і статусом.
 //   mechActorFor(pilotId, mechId) → актор або undefined.
-export function hubModel(pilots, mechActorFor) {
+//   needsUpdate(pilot, mechs) → чи змінився білд пілота за share code.
+export function hubModel(pilots, mechActorFor, needsUpdate = () => false) {
   const users = new Map();
+  const rank = { pending: 0, none: 1, ready: 2 };
   const abc = (a, b) => String(a).localeCompare(String(b), 'en', { sensitivity: 'base', numeric: true });
   for (const p of [...pilots].sort((a, b) => abc(a.name || a.callsign, b.name || b.callsign))) {
     const nick = p.player || '';
@@ -543,22 +511,81 @@ export function hubModel(pilots, mechActorFor) {
       const actor = mechActorFor(p.id, m.id);
       return { m, slot, actor, status: buildStatus(m, actor) };
     });
-    users.get(nick).pilots.push({ p, mechs });
+    const all = mechs.map((x) => x.status).sort((a, b) => rank[a] - rank[b]);
+    users.get(nick).pilots.push({ p, mechs, status: needsUpdate(p, mechs) ? 'pending' : all[0] || 'none' });
   }
-  const rank = { pending: 0, none: 1, ready: 2 };
   return [...users.values()]
     .sort((a, b) => (!a.nick - !b.nick) || abc(a.nick, b.nick))
     .map((u) => {
-      const all = u.pilots.flatMap((x) => x.mechs.map((y) => y.status));
+      const all = u.pilots.map((x) => x.status);
       return { ...u, status: all.sort((a, b) => rank[a] - rank[b])[0] || 'none' };
     });
 }
 
 // Дія для меха в хабі: створити (є файл, немає актора) або синхронізувати (білд новіший).
-export function mechAction(row) {
+// hasPilot = false — актора-пілота у світі вже немає: мех створюється разом із ним.
+export function mechAction(row, hasPilot = true) {
+  if (row.actor && !hasPilot) return row.m.hasProfile ? 'create' : null;
   if (row.status === 'none') return row.m.hasProfile ? 'create' : null;
   if (row.status === 'pending') return 'sync';
   return null;
+}
+
+// ----- Стан share code COMP/CON -----
+//
+// Прапорець cc актора-пілота: { code, version, updated, error, builds }.
+//   version — прийнята в апці версія; updated — версія за кодом у COMP/CON (0 — ще невідома);
+//   error — чому код не діє; builds — [[id меха апки, версія його файлу]] для мехів з файлом.
+// Пишуть його цикл ГМа і браузер гравця, тож відомості одного не мають стирати новіших відомостей
+// іншого: updated того самого коду лише зростає, невідоме (undefined) лишає попереднє.
+
+export const CC_TEXT = { off: 'КОД НЕ АКТИВНИЙ', update: 'ПОТРІБНО ОНОВИТИ', ok: 'БІЛД АКТУАЛЬНИЙ' };
+
+export function ccMerge(cur, next) {
+  const same = !!cur && cur.code === next.code;
+  return {
+    code: next.code || '',
+    version: Number(next.version) || 0,
+    updated: Math.max(Number(next.updated) || 0, same ? Number(cur.updated) || 0 : 0),
+    error: next.error ?? (same ? cur.error : '') ?? '',
+    builds: next.builds ?? cur?.builds ?? [],
+  };
+}
+
+// Пілот з pull і остання перевірка COMP/CON → те, що лягає в прапорець; null — функція ще стара.
+export function ccFrom(p, check) {
+  if (p?.ccCode === undefined) return null;
+  const c = check?.code === p.ccCode ? check : null;
+  return {
+    code: p.ccCode, version: p.ccVersion, updated: c?.updated, error: c?.error,
+    builds: (p.mechs || []).filter((m) => m.build).map((m) => [m.id, m.build]),
+  };
+}
+
+export function ccUpdate(actor, next) {
+  if (!next) return {};
+  const cur = get(actor, `flags.${MODULE}.cc`);
+  const cc = ccMerge(cur, next);
+  const same = cur && Object.keys(cc).every((k) => JSON.stringify(cur[k]) === JSON.stringify(cc[k]));
+  return same ? {} : { [`flags.${MODULE}.cc`]: cc };
+}
+
+// За кодом є версія, якої апка ще не прийняла.
+export function cloudNewer(cc) {
+  return !!cc.code && !cc.error && (!cc.version || cc.updated > cc.version);
+}
+
+// Чи відстає хоч один мех у світі від файлу в апці; мех без актора — лише якщо його можна створити.
+export function buildsStale(builds, actorFor, canCreate) {
+  return (builds || []).some(([id, build]) => {
+    const st = buildStatus({ build }, actorFor(id));
+    return st === 'pending' || (st === 'none' && canCreate);
+  });
+}
+
+export function ccState(cc, stale = false) {
+  if (!cc.code || cc.error) return 'off';
+  return cloudNewer(cc) || stale ? 'update' : 'ok';
 }
 
 // Знімок стану бою перед повторним імпортом білду: імпорт (і модулі на кшталт Lancer Comp/Con

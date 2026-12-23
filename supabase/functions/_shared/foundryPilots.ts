@@ -3,6 +3,7 @@
 
 import { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { importCloudArt } from './compconArt.ts';
+import { byCode, cloudVersions, SHARE_CODE } from './compconCloud.ts';
 
 export function num(v: unknown) {
   const n = Number(v);
@@ -105,6 +106,9 @@ function toSyncPilot(p: any, nicks: Map<string, string>, art: Art, profiles: Map
     ccActive: !!(s.compcon?.code && !s.compcon?.error && s.compcon?.version),
     // Є share code — модуль показує кнопку «Синхронізувати з COMP/CON».
     ccLinked: !!s.compcon?.code,
+    // Код і прийнята версія — модуль порівнює її з версією в COMP/CON (дія compconCheck).
+    ccCode: String(s.compcon?.code || ''),
+    ccVersion: Number(s.compcon?.version) || 0,
     bondXp: num(s.bond?.xp),
     bondChecks: Array.from({ length: 5 }, (_, i) => !!s.bond?.checks?.[i]),
     bondPick: num(s.bond?.pick),
@@ -227,12 +231,66 @@ export async function loadCompcon(db: SupabaseClient, pilotId: string, byCode: (
   const code = String(s.compcon?.code || '');
   if (!code) return { error: 'У пілота немає share code COMP/CON — його задають у профілі пілота в апці.' };
   const cloud = await byCode(code);
-  if (!cloud) return { error: 'Такого коду в COMP/CON немає.' };
+  if (!cloud) return { error: NO_CODE };
   return {
     cloud,
     updatedAt: row.updated_at,
     pilot: { callsign: row.callsign, ll: s.ll ?? 2, mechs: s.mechs || [], compcon: s.compcon || {}, owned: s.hangar?.owned || {} },
   };
+}
+
+const NO_CODE = 'Такого коду в COMP/CON немає.';
+
+// Чи змінився білд за кодом: прийнята в апці версія і версія в COMP/CON для кожного пілота.
+// Без updated і error — COMP/CON не відповів. ids — лише ці пілоти.
+export async function checkCompcon(db: SupabaseClient, ids?: string[]) {
+  let q = db.from('pilots').select('id, compcon:state->compcon');
+  if (ids) q = q.in('id', ids);
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  const rows = (data || []).map((r: any) => ({ id: r.id, code: String(r.compcon?.code || ''), version: Number(r.compcon?.version) || 0 }));
+  const versions = await cloudVersions(rows.map((r) => r.code));
+  return {
+    checks: Object.fromEntries(rows.map(({ id, code, version }) => {
+      const v = versions.get(code);
+      return [id, { code, version, ...(v === undefined ? {} : v === null ? { error: NO_CODE } : { updated: v, error: '' }) }];
+    })),
+  };
+}
+
+// Share code, вписаний у чаркуші пілота у Foundry → прив'язка пілота в апці. Новий код ще не
+// прийнято (version 0): білд приходить кнопкою синхронізації. Порожній код — відв'язати.
+export async function setCompconCode(db: SupabaseClient, pilotId: string, raw: unknown) {
+  const code = String(raw ?? '').trim().toUpperCase();
+  if (code && !SHARE_CODE.test(code)) return { error: 'Share code — 12 латинських літер і цифр.' };
+  const cloud = code ? await byCode(code) : null;
+  if (code && !cloud) return { error: NO_CODE };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: row, error } = await db.from('pilots').select('state, updated_at').eq('id', pilotId).maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!row) return { error: 'пілота не знайдено' };
+    const s = row.state || {};
+    const same = String(s.compcon?.code || '') === code;
+    const version = same ? Number(s.compcon?.version) || 0 : 0;
+    const check = { code, version, updated: cloud?.updated || 0, error: '' };
+    if (same && !s.compcon?.error) return { ok: true, check };
+    const now = new Date().toISOString();
+    const compcon = same
+      ? { ...s.compcon, checkedAt: now, error: '' }
+      : { code, version: 0, acceptedAt: '', level: null, checkedAt: code ? now : '', error: '' };
+    const next = {
+      ...s,
+      compcon,
+      ...(same ? {} : { actionLog: [{ ts: nowTs(), msg: `Foundry: share code COMP/CON — ${code || '—'}` }, ...(s.actionLog || [])].slice(0, 300) }),
+      // Відкритий профіль в апці вливає прив'язку, а не затирає її автозбереженням.
+      compconSyncAt: now,
+    };
+    const { data: saved, error: upErr } = await db.from('pilots').update({ state: next })
+      .eq('id', pilotId).eq('updated_at', row.updated_at).select('updated_at');
+    if (upErr) throw new Error(upErr.message);
+    if (saved?.length) return { ok: true, check };
+  }
+  return { error: 'пілота саме змінюють — спробуйте ще раз.' };
 }
 
 const isObj = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v);

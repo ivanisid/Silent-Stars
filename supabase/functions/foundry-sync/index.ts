@@ -39,6 +39,13 @@
 //     Прийняття нової версії з COMP/CON, пораховане модулем (_shared/foundryPilots.ts, acceptCompcon).
 //     → { ok, updatedAt } | { conflict: true }
 //
+//   POST { action: 'compconCheck', pilotIds? }
+//     → { checks: { [pilotId]: { code, version, updated?, error? } } } — прийнята версія і версія за
+//       share code в COMP/CON; без updated і error — COMP/CON не відповів.
+//
+//   POST { action: 'compconCode', pilotId, code }
+//     Share code з чаркуша пілота → прив'язка пілота в апці. → { ok, check } (check — як вище)
+//
 //   POST { action: 'push', updates: [{ pilotId, updatedAt, pilot?, mechs?, log? }] }
 //     Кожне оновлення накладається на state пілота лише якщо updated_at у базі досі той,
 //     що бачив модуль (оптимістичне блокування). Інакше — conflict, і модуль повторить
@@ -60,8 +67,8 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import {
-  acceptCompcon, artUrls, itemsKey, itemsOf, loadArts, loadCompcon, loadProfile, loadPull, loadShopItems, loadShopSettings, nowTs, num,
-  saveLinks, toSyncPilots,
+  acceptCompcon, artUrls, checkCompcon, itemsKey, itemsOf, loadArts, loadCompcon, loadProfile, loadPull, loadShopItems, loadShopSettings, nowTs, num,
+  saveLinks, setCompconCode, toSyncPilots,
 } from '../_shared/foundryPilots.ts';
 import { byCode } from '../_shared/compconCloud.ts';
 
@@ -302,6 +309,13 @@ Deno.serve(async (req) => {
     if (body.action === 'compcon') {
       const r = await loadCompcon(db, String(body.pilotId || ''), byCode);
       return json(r, r.error ? 404 : 200);
+    }
+    if (body.action === 'compconCheck') {
+      return json(await checkCompcon(db, Array.isArray(body.pilotIds) ? body.pilotIds.map(String).slice(0, 200) : undefined));
+    }
+    if (body.action === 'compconCode') {
+      const r = await setCompconCode(db, String(body.pilotId || ''), body.code);
+      return json(r, r.error ? 400 : 200);
     }
     if (body.action === 'compconAccept') {
       const r = await acceptCompcon(db, String(body.pilotId || ''), body);

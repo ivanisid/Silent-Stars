@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {
   decide, mergeFields, mergeGroup, mergeLimited, mechMaxPatch, profileActorName, pilotIdentityUpdate,
-  matchGroup, suggestActors, resolveLinks, pendingMechs, mergeDestroyed, combineItemUpdates, MECH_FIELDS, PILOT_FIELDS, MODULE,
+  suggestActors, linkUpdate, ccMerge, ccFrom, ccUpdate, ccState, buildsStale, mergeDestroyed, combineItemUpdates, MECH_FIELDS, PILOT_FIELDS, MODULE,
   idleDecision, MAX_IDLE_SKIPS, isFreshCreating, CREATING_TTL, syncOption, artSrc, artUpdate,
   linksKey, linksDecision, LINKS_REFRESH_MS, economyUpdate,
   buildStatus, buildBaseline, hubModel, mechAction, takeSnapshot, snapshotItems, restoreItemUpdates, restoreUpdate, SNAPSHOT_MECH,
@@ -176,16 +176,6 @@ test("ім'я: актора без profileMechId не перейменовуєм
   assert.equal(pilotIdentityUpdate({ ...twoMechs, ll: 2 }, created).name, 'Amon (MASTIFF)');
 });
 
-test('пошук: збіг з пілотом показує всю групу, з мехом — пілота і мех', () => {
-  const texts = ['Amon MASTIFF', 'Tortuga', 'Atlas'];
-  assert.deepEqual(matchGroup(texts, ''), { visible: true, rows: [true, true, true] });
-  assert.deepEqual(matchGroup(texts, 'mast'), { visible: true, rows: [true, true, true] });
-  assert.deepEqual(matchGroup(texts, 'atl'), { visible: true, rows: [true, false, true] });
-  assert.equal(matchGroup(texts, 'xyz').visible, false);
-});
-
-// ----- Вікно зв'язків від апки -----
-
 test('схожі актори: за іменем, позивним чи вже зв\'язані — першими', () => {
   const actors = [{ id: '1', name: 'Zed' }, { id: '2', name: 'Emma (CROCEL)' }, { id: '3', name: 'Stella pilot' }, { id: '4', name: 'Bob' }];
   const r = suggestActors(actors, ['Emma', 'STELLA'], new Set(['4']));
@@ -193,41 +183,61 @@ test('схожі актори: за іменем, позивним чи вже �
   assert.deepEqual(r.others.map((a) => a.id), ['1']);
 });
 
-test('зв\'язки: вибір, відв\'язування, чужі пілоти не чіпаються', () => {
-  const app = new Set(['P1', 'P2']);
-  const pilots = [{ id: 'a', pilotId: 'P1' }, { id: 'b', pilotId: 'P1' }, { id: 'c', pilotId: 'GONE' }, { id: 'd' }];
-  const mechs = [{ id: 'm', pilotId: 'P1', mechId: '1' }, { id: 'n' }];
-  const changes = resolveLinks({
-    pilotChoices: [['P1', 'a'], ['P2', 'd'], ['P2', '']],
-    mechChoices: [['P1', '1', 'n'], ['P1', '2', '']],
-  }, pilots, mechs, app);
-  assert.deepEqual(changes, [
-    { actorId: 'b', type: 'pilot', pilotId: null }, // був у P1, ніде не вибраний
-    { actorId: 'd', type: 'pilot', pilotId: 'P2' },
-    { actorId: 'm', type: 'mech', pilotId: null, mechId: null }, // мех 1 тепер у іншого актора
-    { actorId: 'n', type: 'mech', pilotId: 'P1', mechId: '1' },
-  ]);
+test('зв\'язок з хабу: новий — зі скинутою базою, відв\'язаний — без автозв\'язування', () => {
+  const f = `flags.${MODULE}.`;
+  assert.deepEqual(linkUpdate('mech', { pilotId: 'P1', mechId: '1', build: 7 }), {
+    [`${f}-=base`]: null, [`${f}pilotId`]: 'P1', [`${f}mechId`]: '1', [`${f}build`]: 7, [`${f}-=noAutoLink`]: null,
+  });
+  assert.deepEqual(linkUpdate('pilot', null), {
+    [`${f}-=base`]: null, [`${f}pilotId`]: null, [`${f}-=profileMechId`]: null, [`${f}noAutoLink`]: true,
+  });
 });
 
-test('зв\'язки: без змін — порожньо', () => {
-  const changes = resolveLinks({ pilotChoices: [['P1', 'a']], mechChoices: [['P1', '1', 'm']] },
-    [{ id: 'a', pilotId: 'P1' }], [{ id: 'm', pilotId: 'P1', mechId: '1' }], new Set(['P1']));
-  assert.deepEqual(changes, []);
+test('дія меха: актора-пілота видалили — мех знову до створення', () => {
+  const row = { m: { hasProfile: true }, actor: {}, status: 'ready' };
+  assert.equal(mechAction(row), null);
+  assert.equal(mechAction(row, false), 'create');
 });
 
-test('створення: мех зв\'язаний і пілот є — нічого створювати', () => {
-  const p = { id: 'P1', mechs: [{ id: '1', hasProfile: true }, { id: '2', hasProfile: false }] };
-  assert.deepEqual(pendingMechs(p, [{ pilotId: 'P1' }], [{ pilotId: 'P1', mechId: '1' }]), []);
+// ----- Share code COMP/CON -----
+
+const CODE = 'ABCDEF123456';
+const ccPilot = (over) => ({ ccCode: CODE, ccVersion: 100, mechs: [{ id: '1', build: 50 }, { id: '2', build: 0 }], ...over });
+const ccActor = (cc) => ({ flags: { [MODULE]: { cc } } });
+
+test('share code: статуси', () => {
+  const st = (over, stale) => ccState(ccMerge(null, { code: CODE, version: 100, updated: 100, ...over }), stale);
+  assert.equal(st({}), 'ok');
+  assert.equal(st({ updated: 200 }), 'update');
+  assert.equal(st({ version: 0, updated: 0 }), 'update'); // код щойно вписали
+  assert.equal(st({}, true), 'update');
+  assert.equal(st({ code: '' }), 'off');
+  assert.equal(st({ error: 'немає', updated: 200 }), 'off');
 });
 
-test('створення: актора-пілота видалили — мех знову до створення', () => {
-  const p = { id: 'P1', mechs: [{ id: '1', hasProfile: true }] };
-  assert.deepEqual(pendingMechs(p, [], [{ pilotId: 'P1', mechId: '1' }]).map((m) => m.id), ['1']);
+test('share code: стара відповідь не стирає новішої, інший код — з нуля', () => {
+  const cur = ccMerge(null, { code: CODE, version: 100, updated: 200, builds: [['1', 50]] });
+  assert.equal(ccMerge(cur, { code: CODE, version: 100, updated: 100 }).updated, 200);
+  assert.equal(ccMerge(cur, { code: CODE, version: 100 }).updated, 200);
+  assert.deepEqual(ccMerge(cur, { code: CODE, version: 200 }).builds, [['1', 50]]);
+  assert.equal(ccMerge(cur, { code: 'X', version: 0 }).updated, 0);
 });
 
-test('створення: мех з тим самим id в іншого пілота не рахується', () => {
-  const p = { id: 'P1', mechs: [{ id: '1', hasProfile: true }] };
-  assert.deepEqual(pendingMechs(p, [{ pilotId: 'P1' }], [{ pilotId: 'P2', mechId: '1' }]).map((m) => m.id), ['1']);
+test('share code: прапорець з pull і перевірки; без змін — не пишеться; стара функція — не чіпає', () => {
+  const next = ccFrom(ccPilot(), { code: CODE, updated: 300, error: '' });
+  assert.deepEqual(next.builds, [['1', 50]]);
+  const u = ccUpdate(ccActor(), next)[`flags.${MODULE}.cc`];
+  assert.deepEqual(ccUpdate(ccActor(u), next), {});
+  assert.equal(ccFrom(ccPilot(), { code: 'ІНШИЙ', updated: 300 }).updated, undefined);
+  assert.deepEqual(ccUpdate(ccActor(), ccFrom({ mechs: [] })), {});
+});
+
+test('share code: актор зі старим білдом або без актора', () => {
+  const actor = (build) => ({ flags: { [MODULE]: { build } } });
+  assert.equal(buildsStale([['1', 50]], () => actor(50), true), false);
+  assert.equal(buildsStale([['1', 50]], () => actor(40), false), true);
+  assert.equal(buildsStale([['1', 50]], () => undefined, true), true);
+  assert.equal(buildsStale([['1', 50]], () => undefined, false), false);
 });
 
 // ----- Бонд -----
@@ -438,7 +448,7 @@ test('hubModel: гравці за алфавітом, без акаунту — 
   assert.equal(m[0].status, 'ready');
   assert.equal(m[1].status, 'pending');
   assert.deepEqual(m[1].pilots[0].mechs.map((x) => x.status), ['pending', 'none']);
-  assert.deepEqual(m[1].pilots[0].mechs.map(mechAction), ['sync', 'create']);
+  assert.deepEqual(m[1].pilots[0].mechs.map((r) => mechAction(r)), ['sync', 'create']);
   assert.equal(mechAction({ status: 'none', m: {} }), null);
   assert.equal(mechAction(m[1].pilots[1].mechs[0]), null);
 });
