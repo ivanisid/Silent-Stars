@@ -16,7 +16,7 @@ export const NAV_ITEMS = [
   { label: 'ЗАПИС НА ГРУ', desc: 'Слоти ігор та запис на них', to: '/board', code: 'BRD', d: 'M3 5h18v16H3zM3 10h18M8 3v4M16 3v4' },
   { label: 'РЕЗЕРВИ', desc: 'Довідник: звичайні та рідкісні', to: '/reserves', code: 'RSV', d: 'M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10' },
   { label: 'ПРАВИЛА', desc: 'Правила кампанії', to: '/rules', code: 'RLS', d: 'M5 3h11l3 3v15H5zM9 9h7M9 13h7M9 17h4' },
-  { label: 'TOOLS', desc: 'Генератори мап і міст', to: '/tools', code: 'TLS', d: 'M14 6a4 4 0 0 0 5 5l-9 9-3-3 9-9M4 4l4 4M4 8l4-4' },
+  { label: 'TOOLS', desc: 'Генератори мап і міст', to: '/tools', code: 'TLS', d: 'M15 3a5 5 0 0 0-4.6 6.9L3 17.3 6.7 21l7.4-7.4A5 5 0 0 0 21 9l-3 3-3-3 3-3a5 5 0 0 0-3-3z' },
   { label: 'ГМ-ПАНЕЛЬ', desc: 'Персонажі всіх гравців', to: '/gm', code: 'GMP', d: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z', gm: true },
 ];
 
