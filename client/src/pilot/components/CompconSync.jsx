@@ -11,6 +11,12 @@ import { ccStatus, isShareCode, mechDiff, normalizeShareCode, wrapCloudPilot } f
 export default function CompconSync({ state, dispatch, importCompcon, onMessage }) {
   const link = state.compcon || {};
   const [code, setCode] = useState(link.code || '');
+  // Код змінили в чаркуші у Foundry, поки профіль відкритий, — поле показує новий.
+  const [linkCode, setLinkCode] = useState(link.code || '');
+  if ((link.code || '') !== linkCode) {
+    setLinkCode(link.code || '');
+    setCode(link.code || '');
+  }
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState(null);
 

@@ -13,8 +13,9 @@
 import {
   MODULE, PILOT_FIELDS, MECH_FIELDS, get, norm,
   mergeFields, mergeGroup, mergeLimited, mergeDestroyed, combineItemUpdates, mechMaxPatch, pilotIdentityUpdate, artUpdate,
-  findAppPilotFor, findAppMechFor, profileActorName, matchGroup, suggestActors, resolveLinks, pendingMechs,
+  findAppPilotFor, findAppMechFor, profileActorName, suggestActors, linkUpdate,
   idleDecision, isFreshCreating, syncOption, artSrc, linksKey, linksDecision,
+  CC_TEXT, ccMerge, ccFrom, ccUpdate, ccState, cloudNewer, buildsStale,
   economyUpdate, buildBaseline, hubModel, mechAction, STATUS_TEXT, takeSnapshot, snapshotItems, restoreItemUpdates, restoreUpdate,
   SNAPSHOT_PILOT, SNAPSHOT_MECH,
   nickToEmail, appBase, sessionFrom, sessionStale, linksFor, linksKey as linksListKey, ownerUpdate,
@@ -125,6 +126,7 @@ async function appLogin(nick, password) {
   const auth = await authRequest('token?grant_type=password', { email: await nickToEmail(nick), password });
   const s = sessionFrom(auth, Date.now(), String(nick).trim());
   if (!s) throw new Error('Апка не повернула сесію.');
+  forgetCloud();
   await game.settings.set(MODULE, 'session', s);
   // За цим прапорцем ГМ знаходить користувача Foundry пілота і робить його власником акторів.
   if (game.user.getFlag(MODULE, 'appUserId') !== s.userId) {
@@ -134,6 +136,7 @@ async function appLogin(nick, password) {
 }
 
 async function appLogout() {
+  forgetCloud();
   await game.settings.set(MODULE, 'session', null);
 }
 
@@ -185,14 +188,65 @@ async function reportPlayerLinks(pilots) {
   lastPlayerLinks = key;
 }
 
-// Мана, PR і поліси у чаркуші своїх акторів-пілотів — з хабу гравця, без циклу ГМа.
-async function refreshPlayerEconomy(pilots) {
-  const byId = new Map(pilots.map((p) => [p.id, p]));
-  for (const actor of pilotActors()) {
-    const p = byId.get(flag(actor, 'pilotId'));
-    if (!p || !actor.isOwner) continue;
-    const patch = economyUpdate(p, actor);
+// ----- Версії за share code в COMP/CON -----
+//
+// Чи змінився білд за кодом, модуль питає сам: цикл ГМа — раз на 5 хв, хаб і чаркуш — при
+// відкритті (не частіше разу на хвилину). Результат лягає в прапорець cc актора-пілота, тож статус
+// у чаркуші бачать усі. Файли пілотів для цього не завантажуються.
+const CLOUD_CYCLE_MS = 5 * 60e3;
+const CLOUD_OPEN_MS = 60e3;
+const cloudChecks = new Map(); // id пілота апки → { code, version, updated?, error? }
+let cloudAt = 0;
+let cloudFlight = null;
+
+function forgetCloud() {
+  cloudChecks.clear();
+  cloudAt = 0;
+}
+
+// true — для якогось пілота щось змінилось. Збій перевірки не зупиняє решту синхронізації.
+function checkCloud(maxAge) {
+  if (cloudFlight) return cloudFlight;
+  if (Date.now() - cloudAt < maxAge) return Promise.resolve(false);
+  cloudAt = Date.now();
+  cloudFlight = (async () => {
+    try {
+      const { checks } = await appCall({ action: 'compconCheck' });
+      let changed = false;
+      for (const [id, c] of Object.entries(checks || {})) {
+        if (JSON.stringify(cloudChecks.get(id)) === JSON.stringify(c)) continue;
+        cloudChecks.set(id, c);
+        changed = true;
+      }
+      return changed;
+    } catch (err) {
+      console.warn(`${MODULE} | перевірка COMP/CON:`, err);
+      return false;
+    } finally {
+      cloudFlight = null;
+    }
+  })();
+  return cloudFlight;
+}
+
+const ownedPilotActors = (pilotId) => pilotActors().filter((a) => flag(a, 'pilotId') === pilotId && a.isOwner);
+
+// Перевірка одного пілота (чаркуш) → прапорець cc його акторів.
+async function applyCheck(pilotId, check) {
+  cloudChecks.set(pilotId, check);
+  for (const actor of ownedPilotActors(pilotId)) {
+    const patch = ccUpdate(actor, check);
     if (Object.keys(patch).length) await actor.update(patch, syncOption());
+  }
+}
+
+// Мана, PR, поліси і стан share code у чаркушах своїх акторів-пілотів — без циклу ГМа.
+async function refreshSheets(pilots) {
+  for (const p of pilots) {
+    for (const actor of ownedPilotActors(p.id)) {
+      const patch = { ...economyUpdate(p, actor), ...ccUpdate(actor, ccFrom(p, cloudChecks.get(p.id))) };
+      if (Object.keys(patch).length) await actor.update(patch, syncOption());
+    }
   }
 }
 
@@ -271,7 +325,7 @@ async function ensureArtSafe(path, id) {
 async function autoLink(appPilots) {
   const linkedPilots = new Set(pilotActors().map((a) => flag(a, 'pilotId')).filter(Boolean));
   for (const actor of syncPilotActors()) {
-    if (flag(actor, 'pilotId')) continue;
+    if (flag(actor, 'pilotId') || flag(actor, 'noAutoLink')) continue;
     const p = findAppPilotFor(actor, appPilots, linkedPilots);
     if (!p) continue;
     linkedPilots.add(p.id);
@@ -282,7 +336,7 @@ async function autoLink(appPilots) {
   const byId = new Map(appPilots.map((p) => [p.id, p]));
   const linkedMechs = new Set(mechActors().map((a) => flag(a, 'mechId')).filter(Boolean));
   for (const actor of syncMechActors()) {
-    if (flag(actor, 'mechId')) continue;
+    if (flag(actor, 'mechId') || flag(actor, 'noAutoLink')) continue;
     const pilotActor = get(actor, 'system.pilot.value');
     const appPilot = byId.get(pilotActor && flag(pilotActor, 'pilotId'));
     const m = findAppMechFor(actor, appPilot, linkedMechs);
@@ -302,7 +356,8 @@ export async function syncNow({ quiet = true, idle = false } = {}) {
   if (running || creating) return;
   running = true;
   try {
-    if (idle && lastFingerprint) {
+    const cloudChanged = await checkCloud(CLOUD_CYCLE_MS);
+    if (idle && lastFingerprint && !cloudChanged) {
       // Функція без ping (стара версія) чи збій ping — просто повний pull.
       const fp = await call({ action: 'ping' }).then((r) => r.fingerprint, () => null);
       if (idleDecision({ last: lastFingerprint, fp, skips: idleSkips, needFull }) === 'skip') {
@@ -354,7 +409,7 @@ export async function syncNow({ quiet = true, idle = false } = {}) {
         await ensureArtSafe(p.portrait, p.portraitId);
         const r = mergeGroup(PILOT_FIELDS, p, actors, appTime);
         for (const [i, actor] of actors.entries()) {
-          const update = { ...pilotIdentityUpdate(p, actor), ...(r.updates[i] || {}) };
+          const update = { ...pilotIdentityUpdate(p, actor), ...ccUpdate(actor, ccFrom(p, cloudChecks.get(p.id))), ...(r.updates[i] || {}) };
           if (Object.keys(update).length) await actor.update(update, syncOption());
         }
         if (Object.keys(r.patch).length) {
@@ -627,7 +682,7 @@ async function createFromApp(p, m) {
       if (resets.length) await mech.updateEmbeddedDocuments('Item', resets, syncOption());
     }
     // Імпорт ставить ім'я з файлу — повертаємо наше; мана й PR — одразу, не чекаючи циклу ГМа.
-    if (!reused) await pilot.update({ name: profileActorName(p, m.id), ...economyUpdate(p, pilot) }, syncOption());
+    if (!reused) await pilot.update({ name: profileActorName(p, m.id), ...economyUpdate(p, pilot), ...ccUpdate(pilot, ccFrom(p, cloudChecks.get(p.id))) }, syncOption());
     // Створює ГМ — власником стає гравець пілота (гравцю Foundry дає права сама).
     if (game.user.isGM) {
       const owner = foundryUserOf(p);
@@ -738,6 +793,9 @@ function compconReviewHtml(plan) {
 // quiet — без повідомлення «нової версії немає» (кнопка хабу перевіряє кількох пілотів підряд).
 async function syncFromCompcon(p, { quiet = false } = {}) {
   let ctx = await compconFetch(p);
+  cloudChecks.set(p.id, {
+    code: ctx.pilot.compcon?.code, version: Number(ctx.pilot.compcon?.version) || 0, updated: Number(ctx.cloud.updated) || 0, error: '',
+  });
   if (Number(ctx.cloud.updated) === Number(ctx.pilot.compcon?.version)) {
     if (!quiet) ui.notifications.info('COMP/CON: нової версії немає.');
     return false;
@@ -783,241 +841,7 @@ async function syncFromCompcon(p, { quiet = false } = {}) {
   }
 }
 
-// ----- Вікно зв'язків -----
-
 const { ApplicationV2 } = foundry.applications.api;
-
-class LinksApp extends ApplicationV2 {
-  static DEFAULT_OPTIONS = {
-    id: `${MODULE}-links`,
-    tag: 'form',
-    window: { title: "Silent Stars: зв'язки з апкою", resizable: true },
-    position: { width: 760, height: 'auto' },
-    form: { handler: LinksApp.#onSubmit, closeOnSubmit: false },
-    actions: { syncNow: LinksApp.#onSyncNow, createActors: LinksApp.#onCreateActors },
-  };
-
-  pilots = null;
-  error = '';
-
-  async _prepareContext() {
-    if (!this.pilots && !this.error) {
-      try {
-        this.pilots = (await call({ action: 'pull' })).pilots;
-      } catch (err) {
-        this.error = err.message;
-      }
-    }
-    return {};
-  }
-
-  query = '';
-
-  async _renderHTML() {
-    const esc = foundry.utils.escapeHTML ?? ((s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`));
-    const div = document.createElement('div');
-    div.style.cssText = 'display:flex;flex-direction:column;padding:8px;gap:6px';
-    if (this.error) {
-      div.innerHTML = `<p style="color:var(--color-level-error,#c00)">${esc(this.error)}</p>`;
-      return div;
-    }
-
-    // Вікно йде від апки: пілоти апки за алфавітом (архівні — в кінці), під кожним його
-    // мехи; для пілота й кожного меха — вибір актора Foundry. У списку вибору «схожі»
-    // актори першими. Під пілотом — «Створити актора/акторів» з файлів COMP/CON.
-    const abc = (a, b) => String(a).localeCompare(String(b), 'en', { sensitivity: 'base', numeric: true });
-    const label = (p) => p.name || p.callsign;
-    // Акаунти апки за алфавітом (пілоти без акаунту — в кінці), під кожним його пілоти.
-    const account = (p) => p.player || '';
-    const pilots = [...(this.pilots || [])].sort((a, b) =>
-      (!account(a) - !account(b)) || abc(account(a), account(b)) ||
-      ((a.status === 'archive') - (b.status === 'archive')) || abc(label(a), label(b)));
-    const byPilotId = new Map(pilots.map((p) => [p.id, p]));
-    const pActors = pilotActors();
-    const mActors = mechActors();
-    const asLink = (a) => ({ pilotId: flag(a, 'pilotId'), mechId: flag(a, 'mechId') });
-    const pLinks = pActors.map(asLink);
-    const mLinks = mActors.map(asLink);
-
-    const linkNote = (a, ownPilotId) => {
-      const other = flag(a, 'pilotId');
-      return other && other !== ownPilotId && byPilotId.has(other) ? ` · ↔ ${byPilotId.get(other).callsign}` : '';
-    };
-    const options = (actors, hints, preferred, selected, ownPilotId, suffix = () => '') => {
-      const { similar, others } = suggestActors(actors, hints, preferred);
-      const opt = (a) => `<option value="${a.id}" ${a.id === selected ? 'selected' : ''}>${esc(a.name)}${esc(suffix(a))}${esc(linkNote(a, ownPilotId))}</option>`;
-      return (similar.length ? `<optgroup label="Схожі">${similar.map(opt).join('')}</optgroup>` : '') +
-        (others.length ? `<optgroup label="Інші">${others.map(opt).join('')}</optgroup>` : '');
-    };
-    const select = (name, emptyText, opts) =>
-      `<select name="${name}" style="width:100%"><option value="">${emptyText}</option>${opts}</select>`;
-    const ownerName = (mech) => get(mech, 'system.pilot.value')?.name;
-    // Мініатюра: арт з апки (шлях у Data), якщо його ще немає на цьому сервері — арт
-    // зв'язаного актора, далі — стандартна іконка.
-    const thumb = (src, fallback, size) => {
-      const alt = fallback || 'icons/svg/mystery-man.svg';
-      return `<img src="${esc(src || alt)}" data-fallback="${esc(alt)}" width="${size}" height="${size}" ` +
-        `style="vertical-align:middle;border:none;object-fit:cover;margin-right:6px;flex:0 0 auto" ` +
-        `onerror="if(this.src!==this.dataset.fallback){this.src=this.dataset.fallback}">`;
-    };
-
-    let lastAccount = null;
-    let accountIndex = -1;
-    const body = pilots.map((p) => {
-      // Заголовок акаунту перед першим його пілотом; data-acc зв'язує його з групами пілотів,
-      // щоб пошук ховав і заголовок, коли під ним нічого не лишилось.
-      let accountHead = '';
-      if (account(p) !== lastAccount) {
-        lastAccount = account(p);
-        accountIndex++;
-        accountHead = `<tbody data-acc-head="${accountIndex}"><tr><td colspan="2" style="padding:12px 6px 4px;font-size:15px;font-weight:bold;` +
-          `border-bottom:2px solid rgba(127,127,127,.45)"><i class="fas fa-user" style="opacity:.6;margin-right:6px"></i>${esc(account(p) || 'Без акаунту')}</td></tr></tbody>`;
-      }
-      const linkedPilots = pActors.filter((a) => flag(a, 'pilotId') === p.id);
-      const preferredPilots = new Set(linkedPilots.map((a) => a.id));
-      // Кілька мехів — кілька профілів: кожен може мати свого актора-пілота, тож лишаємо
-      // порожній вибір, щоб додати ще одного.
-      const slots = [...linkedPilots.map((a) => a.id), ...(!linkedPilots.length || p.mechs.length > 1 ? [''] : [])];
-      const pilotSelects = slots.map((sel, i) => select(`p:${p.id}:${i}`, sel || !i ? "— не зв'язано —" : '+ ще актор-пілот',
-        options(pActors, [p.name, p.callsign], preferredPilots, sel, p.id))).join('');
-      const head = `<tr data-row data-name="${esc(`${p.name} ${p.callsign}`)}"><td style="padding:6px 6px 2px;vertical-align:top">` +
-        `${thumb(artSrc(p.portrait, p.portraitId), linkedPilots[0]?.img, 32)}<strong>${esc(label(p))}</strong>${p.name && p.name !== p.callsign ? ` <span style="opacity:.6">${esc(p.callsign)}</span>` : ''}` +
-        `${p.status === 'archive' ? ' <span style="opacity:.6">(архів)</span>' : ''}</td>` +
-        `<td style="padding:4px 6px;display:flex;flex-direction:column;gap:4px">${pilotSelects}</td></tr>`;
-
-      const pilotActorIds = new Set(linkedPilots.map((a) => a.id));
-      const mechRows = [...p.mechs].sort((a, b) => abc(a.name, b.name)).map((m) => {
-        const current = mActors.find((a) => flag(a, 'pilotId') === p.id && flag(a, 'mechId') === m.id);
-        const preferred = new Set(mActors.filter((a) => pilotActorIds.has(get(a, 'system.pilot.value')?.id)).map((a) => a.id));
-        if (current) preferred.add(current.id);
-        return `<tr data-row data-name="${esc(`${m.name} ${m.frame || ''}`)}">` +
-          `<td style="padding:2px 6px 2px 28px"><i class="fas fa-turn-up fa-rotate-90" style="opacity:.5;margin-right:6px"></i>` +
-          `${thumb(artSrc(m.art, m.artId), current?.img, 24)}${esc(m.name)}${m.frame ? ` <span style="opacity:.6">(${esc(m.frame)})</span>` : ''}</td>` +
-          `<td style="padding:2px 6px">${select(`m:${p.id}:${m.id}`, "— не зв'язано —",
-            options(mActors, [m.name], preferred, current?.id, p.id, (a) => (ownerName(a) ? ` — ${ownerName(a)}` : '')))}</td></tr>`;
-      }).join('');
-
-      const withFile = p.mechs.filter((m) => m.hasProfile);
-      const pending = pendingMechs(p, pLinks, mLinks);
-      const createCell = !withFile.length
-        ? '<span style="opacity:.5;font-size:12px">Створити акторів: гравець не завантажив файл COMP/CON</span>'
-        : !pending.length
-          ? '<span style="opacity:.6;font-size:12px"><i class="fas fa-check"></i> усі мехи з файлом уже у Foundry</span>'
-          : `<button type="button" data-action="createActors" data-pilot="${p.id}" style="width:auto;line-height:1.6;padding:0 10px">` +
-            `<i class="fas fa-user-plus"></i> ${pending.length > 1 ? `Створити акторів (${pending.length})` : 'Створити актора'}</button>`;
-      const create = `<tr><td colspan="2" style="text-align:right;padding:2px 6px 6px">${createCell}</td></tr>`;
-
-      return `${accountHead}<tbody data-group data-acc="${accountIndex}" style="border-top:1px solid rgba(127,127,127,.25)">${head}${mechRows}${create}</tbody>`;
-    }).join('');
-
-    // Список має власну межу висоти і прокручується сам: з десятками пілотів вікно інакше
-    // виростає за екран, а висоту вікна Foundry рахує по-своєму.
-    div.innerHTML = `
-      <p style="margin:0">Статус: ${esc(lastStatus)}</p>
-      <input type="search" data-search placeholder="Пошук: пілот, позивний, мех або актор…" value="${esc(this.query)}">
-      <div style="max-height:65vh;overflow-y:auto;padding-right:4px">
-        <table style="margin:0;table-layout:fixed;width:100%"><colgroup><col style="width:42%"><col></colgroup>
-          ${body || '<tbody><tr><td colspan="2">В апці ще немає пілотів.</td></tr></tbody>'}</table>
-        <p data-empty style="display:none;opacity:.7">Нічого не знайдено.</p>
-      </div>
-      <p style="font-size:12px;opacity:.8;margin:0">Після зміни зв'язку перша синхронізація бере значення з апки.</p>
-      <footer class="form-footer" style="display:flex;gap:8px">
-        <button type="submit"><i class="fas fa-save"></i> Зберегти зв'язки</button>
-        <button type="button" data-action="syncNow"><i class="fas fa-sync"></i> Синхронізувати зараз</button>
-      </footer>`;
-    return div;
-  }
-
-  // Пошук фільтрує вже намальовані рядки, без перемальовування: вибрані, але ще не збережені
-  // зв'язки лишаються на місці. Шукає в імені пілота/меха апки і в іменах вибраних акторів.
-  _onRender() {
-    const root = this.element;
-    const input = root.querySelector('[data-search]');
-    if (!input) return;
-    const apply = () => {
-      this.query = input.value;
-      let any = false;
-      for (const group of root.querySelectorAll('[data-group]')) {
-        const rows = [...group.querySelectorAll('[data-row]')];
-        const texts = rows.map((r) => `${r.dataset.name} ${[...r.querySelectorAll('select')].map((s) => (s.value ? s.selectedOptions[0]?.text : '')).join(' ')}`);
-        const m = matchGroup(texts, this.query);
-        group.style.display = m.visible ? '' : 'none';
-        rows.forEach((r, i) => { r.style.display = m.rows[i] ? '' : 'none'; });
-        any ||= m.visible;
-      }
-      for (const head of root.querySelectorAll('[data-acc-head]')) {
-        const shown = [...root.querySelectorAll(`[data-group][data-acc="${head.dataset.accHead}"]`)].some((g) => g.style.display !== 'none');
-        head.style.display = shown ? '' : 'none';
-      }
-      root.querySelector('[data-empty]').style.display = any ? 'none' : '';
-    };
-    input.addEventListener('input', apply);
-    // Enter у полі пошуку не має зберігати форму.
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
-    root.querySelectorAll('select').forEach((s) => s.addEventListener('change', apply));
-    apply();
-  }
-
-  _replaceHTML(result, content) {
-    content.replaceChildren(result);
-  }
-
-  static async #onSubmit(_event, _form, formData) {
-    const pilotChoices = [];
-    const mechChoices = [];
-    for (const [key, value] of Object.entries(formData.object)) {
-      const [kind, pilotId, rest] = key.split(':');
-      if (kind === 'p') pilotChoices.push([pilotId, value || '']);
-      else if (kind === 'm') mechChoices.push([pilotId, rest, value || '']);
-    }
-    const asLink = (a) => ({ id: a.id, pilotId: flag(a, 'pilotId') ?? null, mechId: flag(a, 'mechId') ?? null });
-    const appPilotIds = new Set((this.pilots || []).map((p) => p.id));
-    const changes = resolveLinks({ pilotChoices, mechChoices }, pilotActors().map(asLink), mechActors().map(asLink), appPilotIds);
-
-    for (const c of changes) {
-      const actor = game.actors.get(c.actorId);
-      if (!actor) continue;
-      // Новий зв'язок — стара база не про нього; ім'я профілю веде лише актор, створений з апки.
-      await actor.update({
-        [`flags.${MODULE}.-=base`]: null,
-        [`flags.${MODULE}.pilotId`]: c.pilotId,
-        ...(c.type === 'pilot' ? { [`flags.${MODULE}.-=profileMechId`]: null } : { [`flags.${MODULE}.mechId`]: c.mechId }),
-      }, syncOption());
-      if (c.type === 'mech') {
-        const resets = actor.items.filter((i) => i.getFlag(MODULE, 'base') !== undefined)
-          .map((i) => ({ _id: i.id, [`flags.${MODULE}.-=base`]: null }));
-        if (resets.length) await actor.updateEmbeddedDocuments('Item', resets, syncOption());
-      }
-    }
-    ui.notifications.info(`Silent Stars: зв'язки збережено${changes.length ? ` (змін: ${changes.length})` : ''}.`);
-    this.render();
-  }
-
-  // Пари актор-пілот + мех для всіх мехів пілота з файлом COMP/CON, яких ще немає у світі.
-  static async #onCreateActors(_event, target) {
-    const p = (this.pilots || []).find((x) => x.id === target.dataset.pilot);
-    if (!p) return;
-    const asLink = (a) => ({ pilotId: flag(a, 'pilotId'), mechId: flag(a, 'mechId') });
-    const pending = pendingMechs(p, pilotActors().map(asLink), mechActors().map(asLink));
-    target.disabled = true; // імпорт триває кілька секунд — без повторного натискання
-    for (const m of pending) {
-      try {
-        await createFromApp(p, m);
-      } catch (err) {
-        console.error(`${MODULE} |`, err);
-        ui.notifications.error(`Silent Stars: ${m.name}: ${err.message}`);
-      }
-    }
-    this.pilots = null;
-    this.render();
-  }
-
-  static async #onSyncNow() {
-    await syncNow({ quiet: false });
-    this.pilots = null;
-    this.render();
-  }
-}
 
 // ----- Оновлення білду з апки (docs/compcon-link-spec.md §5) -----
 //
@@ -1075,7 +899,7 @@ const HUB_CSS = `
 .ssh-chip.on { outline: 2px solid var(--primary-color, #991e2a); }
 .ssh-dot { width: 7px; height: 7px; transform: rotate(45deg); flex: none; display: inline-block; }
 .ssh-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 10px; }
-.ssh-users { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; min-height: 0; padding-right: 2px; }
+.ssh-users { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; scrollbar-gutter: stable; min-height: 0; padding-right: 2px; }
 .ssh-user { flex: none; display: flex; flex-direction: column; gap: 5px; align-items: stretch; justify-content: flex-start; width: 100%; height: auto !important; min-height: 0; max-height: none; margin: 0; padding: 8px 10px; text-align: left; line-height: 1.2; border-left-width: 4px; }
 .ssh-user.on { outline: 2px solid var(--primary-color, #991e2a); }
 .ssh-user b { font-size: 15px; }
@@ -1099,6 +923,9 @@ const HUB_CSS = `
 .ssh-mech .l2 { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; font-size: 12px; }
 .ssh-mech .st { display: inline-flex; gap: 6px; align-items: center; font-weight: 700; letter-spacing: 1px; white-space: nowrap; }
 .ssh-mech .ac { opacity: .75; white-space: nowrap; }
+.ssh-mech select { flex: 0 1 240px; min-width: 120px; margin: 0; }
+.ssh-actors { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.ssh-actors select { flex: 1 1 200px; min-width: 0; margin: 0; }
 .ssh-foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 8px 10px 10px; border-top: 1px solid var(--light-gray-color, rgba(127,127,127,.35)); }
 .ssh-foot.one { grid-template-columns: minmax(0, 1fr); }
 .ssh-foot button { height: 36px; margin: 0; font-weight: 700; }
@@ -1114,6 +941,7 @@ const HUB_CSS = `
 `;
 
 const HUB_INK = { pending: '#e0a43a', ready: '#5cb87a', none: '#8a8a8a' };
+const CC_INK = { update: HUB_INK.pending, ok: HUB_INK.ready, off: HUB_INK.none };
 const HUB_FILTERS = ['pending', 'ready', 'none'];
 
 const canCreateActors = () => game.user.isGM || game.user.can('ACTOR_CREATE');
@@ -1121,13 +949,17 @@ const canCreateActors = () => game.user.isGM || game.user.can('ACTOR_CREATE');
 // Одна дія на мех: немає актора — створити (якщо можна), актор зі старим білдом — оновити.
 const doable = (act) => act === 'sync' || (act === 'create' && canCreateActors());
 
+// Актор-пілот є: зв'язаний з пілотом апки або той, якому належить мех у Foundry. Немає (видалили) —
+// мех створюється разом із ним; наявного меха імпорт Lancer знаходить за lid і не дублює.
+const rowAction = (p, r) => mechAction(r, pilotActors().some((a) => flag(a, 'pilotId') === p.id) || get(r.actor, 'system.pilot.value')?.type === 'pilot');
+
 const mechActorFor = (pid, mid) => mechActors().find((a) => flag(a, 'pilotId') === pid && flag(a, 'mechId') === mid);
 
 // Актори для мехів, які пропускає want(p, m): створити тих, кого немає, оновити тих, у кого
 // старий білд. → скільки мехів оброблено.
 async function applyActors(pilots, want) {
   const todo = hubModel(pilots || [], mechActorFor).flatMap((u) => u.pilots.flatMap(({ p, mechs }) => mechs
-    .map((r) => ({ p, m: r.m, act: mechAction(r) }))
+    .map((r) => ({ p, m: r.m, act: rowAction(p, r) }))
     .filter((x) => doable(x.act) && want(x.p, x.m))));
   for (const { p, m, act } of todo) {
     try {
@@ -1140,6 +972,36 @@ async function applyActors(pilots, want) {
   return todo.length;
 }
 
+// Стан share code пілота для хабу (мехи без актора мають там свій статус, тож тут не рахуються); null — функція апки ще стара і версій не віддає.
+function pilotCc(p) {
+  const next = ccFrom(p, cloudChecks.get(p.id));
+  return next && ccMerge(null, next);
+}
+const pilotCcState = (p) => {
+  const cc = pilotCc(p);
+  return cc && ccState(cc, buildsStale(cc.builds, (id) => mechActorFor(p.id, id), false));
+};
+
+// Чи питати COMP/CON про нову версію: вона точно є, або дізнатися наперед не вдалося.
+function cloudWanted(p) {
+  const cc = pilotCc(p);
+  if (!cc) return !!p.ccLinked;
+  if (!cc.code || cc.error) return false;
+  return !cc.updated || cloudNewer(cc);
+}
+
+// Ручний зв'язок з хабу: from — актор, який був вибраний, to — новий (null — нікого).
+async function relink(type, p, m, fromId, toId) {
+  const from = fromId && game.actors.get(fromId);
+  const to = toId && game.actors.get(toId);
+  if (from) await from.update(linkUpdate(type, null), syncOption());
+  if (!to) return;
+  await to.update(linkUpdate(type, { pilotId: p.id, mechId: m?.id, build: m?.build }), syncOption());
+  const resets = type === 'mech' ? to.items.filter((i) => i.getFlag(MODULE, 'base') !== undefined || i.getFlag(MODULE, 'baseDestroyed') !== undefined)
+    .map((i) => ({ _id: i.id, [`flags.${MODULE}.-=base`]: null, [`flags.${MODULE}.-=baseDestroyed`]: null })) : [];
+  if (resets.length) await to.updateEmbeddedDocuments('Item', resets, syncOption());
+}
+
 class HubApp extends ApplicationV2 {
   static DEFAULT_OPTIONS = {
     id: `${MODULE}-hub`,
@@ -1147,7 +1009,7 @@ class HubApp extends ApplicationV2 {
     window: { title: 'SILENT STARS', resizable: true, icon: 'fas fa-satellite-dish' },
     position: { width: 1000, height: 720 },
     actions: {
-      user: HubApp.#onUser, filter: HubApp.#onFilter, syncNow: HubApp.#onSyncNow, links: HubApp.#onLinks,
+      user: HubApp.#onUser, filter: HubApp.#onFilter, syncNow: HubApp.#onSyncNow,
       apply: HubApp.#onApply, logout: HubApp.#onLogout,
     },
   };
@@ -1172,7 +1034,8 @@ class HubApp extends ApplicationV2 {
     if (this.needLogin) return {};
     if (!this.pilots && !this.error) {
       try {
-        this.pilots = (await appCall({ action: 'pull' })).pilots;
+        const [{ pilots }] = await Promise.all([appCall({ action: 'pull' }), checkCloud(CLOUD_OPEN_MS)]);
+        this.pilots = pilots;
         // Арти з апки — тимчасовими посиланнями: у Data цього сервера вони лише для зв'язаних акторів.
         const ids = this.pilots.flatMap((p) => [p.portraitId, ...p.mechs.map((m) => m.artId)]).filter(Boolean);
         this.artUrls = ids.length
@@ -1184,8 +1047,8 @@ class HubApp extends ApplicationV2 {
         }
         else {
           await reportPlayerLinks(this.pilots).catch((err) => console.warn(`${MODULE} | links:`, err));
-          await refreshPlayerEconomy(this.pilots).catch((err) => console.warn(`${MODULE} | economy:`, err));
         }
+        await refreshSheets(this.pilots).catch((err) => console.warn(`${MODULE} | чаркуші:`, err));
       } catch (err) {
         // Сесія скінчилась (функція скинула її) — назад до входу з поясненням.
         if (this.needLogin) this.loginError = err.message;
@@ -1196,7 +1059,7 @@ class HubApp extends ApplicationV2 {
   }
 
   model() {
-    return hubModel(this.pilots || [], mechActorFor);
+    return hubModel(this.pilots || [], mechActorFor, (p) => pilotCcState(p) === 'update');
   }
 
   // Рядки, що проходять пошук і фільтр статусу.
@@ -1208,7 +1071,7 @@ class HubApp extends ApplicationV2 {
       p,
       mechs: mechs.filter((r) => (!this.filter || r.status === this.filter) &&
         (userHit || hit(p.name, p.callsign, r.m.name, r.m.frame, r.actor?.name))),
-    })).filter((x) => x.mechs.length);
+    })).filter(({ p, mechs }) => mechs.length || (!p.mechs.length && !this.filter && (userHit || hit(p.name, p.callsign))));
   }
 
   async _renderHTML() {
@@ -1245,7 +1108,7 @@ class HubApp extends ApplicationV2 {
     const cur = visibleUsers.find((u) => u.nick === this.user);
     const rows = cur ? this.rowsOf(cur) : [];
     const key = (r, p) => `${p.id}:${r.m.id}`;
-    const rowActs = rows.flatMap(({ p, mechs }) => mechs.map((r) => ({ r, p, act: mechAction(r) })));
+    const rowActs = rows.flatMap(({ p, mechs }) => mechs.map((r) => ({ r, p, act: rowAction(p, r) })));
     const blocked = rowActs.some((x) => x.act === 'create' && !canCreate);
     const n = rowActs.filter((x) => this.checkable(x.p, x.act) && !this.unchecked.has(key(x.r, x.p))).length;
 
@@ -1254,9 +1117,8 @@ class HubApp extends ApplicationV2 {
       `<span class="ssh-dot" style="background:${HUB_INK[s]}"></span>${STATUS_TEXT[s]}<span style="opacity:.7">${all.filter((r) => r.status === s).length}</span></button>`).join('');
 
     const userList = visibleUsers.map((u) => {
-      const pills = u.pilots.map(({ p, mechs }) => {
-        const st = mechs.map((r) => r.status).sort((a, b) => HUB_FILTERS.indexOf(a) - HUB_FILTERS.indexOf(b))[0] || 'none';
-        return `<span class="ssh-pill"><span class="ssh-dot" style="background:${HUB_INK[st]}"></span>${esc(p.name || p.callsign)}</span>`;
+      const pills = u.pilots.map(({ p, status }) => {
+        return `<span class="ssh-pill"><span class="ssh-dot" style="background:${HUB_INK[status]}"></span>${esc(p.name || p.callsign)}</span>`;
       }).join('');
       return `<button type="button" class="ssh-user${u.nick === this.user ? ' on' : ''}" data-action="user" data-nick="${esc(u.nick)}" style="border-left-color:${HUB_INK[u.status]}">` +
         `<b>${esc(u.nick || 'Без акаунту')}</b><span class="ssh-pills">${pills}</span></button>`;
@@ -1267,10 +1129,34 @@ class HubApp extends ApplicationV2 {
       const src = art(r.m.art, r.m.artId) || r.actor?.img || 'icons/svg/mystery-man.svg';
       return `<img src="${esc(src)}" alt="" onerror="this.onerror=null;this.src='icons/svg/mystery-man.svg'">`;
     };
+    // ГМ: вибір актора Foundry для пілота й меха — «схожі» за іменем першими, далі всі інші.
+    const callsigns = new Map((this.pilots || []).map((p) => [p.id, p.callsign]));
+    const actorSelect = (type, p, m, actors, preferred, current, empty) => {
+      const { similar, others } = suggestActors(actors, m ? [m.name] : [p.name, p.callsign], preferred);
+      const opt = (a) => {
+        const other = flag(a, 'pilotId');
+        const owner = m && get(a, 'system.pilot.value')?.name;
+        return `<option value="${a.id}" ${a.id === current ? 'selected' : ''}>${esc(a.name)}${owner ? ` — ${esc(owner)}` : ''}` +
+          `${other && other !== p.id && callsigns.has(other) ? ` · ↔ ${esc(callsigns.get(other))}` : ''}</option>`;
+      };
+      return `<select data-link="${type}" data-pilot="${p.id}" data-mech="${m ? esc(m.id) : ''}" data-from="${current || ''}" aria-label="${esc(m ? m.name : p.name || p.callsign)}" ${this.busy ? 'disabled' : ''}>` +
+        `<option value="">${empty}</option>` +
+        (similar.length ? `<optgroup label="Схожі">${similar.map(opt).join('')}</optgroup>` : '') +
+        (others.length ? `<optgroup label="Інші">${others.map(opt).join('')}</optgroup>` : '') + '</select>';
+    };
+    const pActors = gm ? pilotActors() : [];
+    const mActors = gm ? mechActors() : [];
     const pilotBlocks = rows.map(({ p, mechs }) => {
-      const cc = p.ccActive ? 'КОД АКТИВНИЙ' : 'КОД НЕ АКТИВНИЙ';
+      const st = pilotCcState(p);
+      const cc = st ? CC_TEXT[st] : p.ccActive ? 'КОД АКТИВНИЙ' : CC_TEXT.off;
+      const ccInk = st ? CC_INK[st] : p.ccActive ? HUB_INK.ready : HUB_INK.none;
+      const linkedIds = new Set(pActors.filter((a) => flag(a, 'pilotId') === p.id).map((a) => a.id));
+      // Кілька мехів — кілька профілів: кожен може мати свого актора-пілота, тож є ще порожній вибір.
+      const slots = [...linkedIds, ...(!linkedIds.size || p.mechs.length > 1 ? [''] : [])];
+      const pilotSelects = gm ? `<div class="ssh-actors">${slots.map((id, i) =>
+        actorSelect('pilot', p, null, pActors, linkedIds, id, id || !i ? "— не зв'язано —" : '+ ще актор-пілот')).join('')}</div>` : '';
       const mechRows = mechs.map((r) => {
-        const act = mechAction(r);
+        const act = rowAction(p, r);
         const k = key(r, p);
         const box = this.checkable(p, act)
           ? `<input type="checkbox" data-key="${k}" ${this.unchecked.has(k) ? '' : 'checked'} aria-label="${esc(r.m.name)}">`
@@ -1278,13 +1164,15 @@ class HubApp extends ApplicationV2 {
         return `<div class="ssh-mech" style="border-left-color:${HUB_INK[r.status]}">${box}${thumb(r)}` +
           `<div class="tx"><div class="l1"><span class="slot">СЛОТ ${r.slot + 1}</span><span class="nm">${esc(r.m.name)}${r.m.frame ? ` · ${esc(r.m.frame.toUpperCase())}` : ''}</span></div>` +
           `<div class="l2"><span class="st"><span class="ssh-dot" style="background:${HUB_INK[r.status]}"></span>${STATUS_TEXT[r.status]}</span>` +
-          `${r.actor ? `<span class="ac">→ ${esc(r.actor.name)}</span>` : ''}</div></div></div>`;
+          `${r.actor && !gm ? `<span class="ac">→ ${esc(r.actor.name)}</span>` : ''}</div></div>` +
+          (gm ? actorSelect('mech', p, r.m, mActors, new Set(mActors.filter((a) => a === r.actor || linkedIds.has(get(a, 'system.pilot.value')?.id)).map((a) => a.id)),
+            r.actor?.id, "— не зв'язано —") : '') + '</div>';
       }).join('');
       const portrait = art(p.portrait, p.portraitId) ||
         pilotActors().find((a) => flag(a, 'pilotId') === p.id)?.img || 'icons/svg/mystery-man.svg';
       return `<div><div class="ssh-pilot-head"><img src="${esc(portrait)}" alt="" onerror="this.onerror=null;this.src='icons/svg/mystery-man.svg'"><b>${esc(p.name || p.callsign)}</b>` +
-        `<span style="opacity:.7">LL${esc(p.ll)}</span><span class="cc"><span class="ssh-dot" style="background:${p.ccActive ? HUB_INK.ready : HUB_INK.none}"></span>COMP/CON · ${cc}</span>` +
-        `</div>${mechRows}</div>`;
+        `<span style="opacity:.7">LL${esc(p.ll)}</span><span class="cc"><span class="ssh-dot" style="background:${ccInk}"></span>COMP/CON · ${cc}</span>` +
+        `</div>${pilotSelects}${mechRows}</div>`;
     }).join('');
 
     div.innerHTML = `
@@ -1294,8 +1182,7 @@ class HubApp extends ApplicationV2 {
       </div>
       <div class="ssh-status">
         ${gm ? `<span>${esc(lastStatus)}</span>
-        <button type="button" class="ssh-chip" data-action="syncNow"><i class="fas fa-sync"></i>Синхронізувати зараз</button>
-        <button type="button" class="ssh-chip" data-action="links"><i class="fas fa-link"></i>Відкрити зв'язки</button>`
+        <button type="button" class="ssh-chip" data-action="syncNow"><i class="fas fa-sync"></i>Синхронізувати зараз</button>`
     : `<span>${esc(appSession()?.nick || '')}</span>${logout}`}
       </div>
       <div class="ssh-cols${gm ? '' : ' solo'}">
@@ -1311,8 +1198,30 @@ class HubApp extends ApplicationV2 {
     return div;
   }
 
+  // Кожен вибір перемальовує вміст цілком, тож прокрутка рейки гравців, списку пілотів (поки
+  // вибрано того самого гравця) і фокус переносяться зі старого вмісту в новий.
   _replaceHTML(result, content) {
+    const top = (sel) => content.querySelector(sel)?.scrollTop || 0;
+    const users = top('.ssh-users');
+    const list = this.shownUser === this.user ? top('.ssh-list') : 0;
+    this.shownUser = this.user;
+    const el = content.contains(document.activeElement) ? document.activeElement : null;
+    const search = el?.matches('[data-search]') ? [el.value, el.selectionStart, el.selectionEnd] : null;
+    const nick = el?.closest('.ssh-user')?.dataset.nick;
     content.replaceChildren(result);
+    const set = (sel, y) => { const x = content.querySelector(sel); if (x) x.scrollTop = y; };
+    set('.ssh-users', users);
+    set('.ssh-list', list);
+    if (search) {
+      const input = content.querySelector('[data-search]');
+      if (input) {
+        input.value = search[0];
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(search[1], search[2]);
+      }
+    } else if (nick !== undefined) {
+      [...content.querySelectorAll('.ssh-user')].find((x) => x.dataset.nick === nick)?.focus({ preventScroll: true });
+    }
   }
 
   _onRender() {
@@ -1341,6 +1250,7 @@ class HubApp extends ApplicationV2 {
       else this.unchecked.add(box.dataset.key);
       this.render();
     }));
+    root.querySelectorAll('select[data-link]').forEach((sel) => sel.addEventListener('change', () => this.link(sel)));
   }
 
   static #onUser(_e, target) {
@@ -1354,13 +1264,29 @@ class HubApp extends ApplicationV2 {
   }
 
   static async #onSyncNow() {
+    cloudAt = 0;
     await syncNow({ quiet: false });
     this.pilots = null;
     this.render();
   }
 
-  static #onLinks() {
-    new LinksApp().render(true);
+  // Вибір актора зберігається одразу; перша синхронізація після цього бере значення з апки.
+  async link(sel) {
+    const p = (this.pilots || []).find((x) => x.id === sel.dataset.pilot);
+    const m = p?.mechs.find((x) => x.id === sel.dataset.mech);
+    if (!p || this.busy) return;
+    this.busy = true;
+    this.render();
+    try {
+      await relink(sel.dataset.link, p, m, sel.dataset.from, sel.value);
+      await syncNow({ quiet: true });
+    } catch (err) {
+      console.error(`${MODULE} |`, err);
+      ui.notifications.error(`Silent Stars: ${err.message}`);
+    }
+    this.busy = false;
+    this.pilots = null;
+    this.render();
   }
 
   static async #onLogout() {
@@ -1378,9 +1304,9 @@ class HubApp extends ApplicationV2 {
     return doable(act);
   }
 
-  // Галочка: є дія з актором, або пілот прив'язаний до COMP/CON (там може бути нова версія).
+  // Галочка: є дія з актором, або білд пілота за share code змінився.
   checkable(p, act) {
-    return this.doable(act) || !!p.ccLinked;
+    return this.doable(act) || cloudWanted(p);
   }
 
   // Відмічені рядки поточного гравця.
@@ -1388,7 +1314,7 @@ class HubApp extends ApplicationV2 {
     const cur = this.model().find((u) => u.nick === this.user);
     if (!cur) return [];
     return this.rowsOf(cur).flatMap(({ p, mechs }) => mechs
-      .map((r) => ({ p, m: r.m, act: mechAction(r) }))
+      .map((r) => ({ p, m: r.m, act: rowAction(p, r) }))
       .filter((x) => this.checkable(p, x.act) && !this.unchecked.has(`${p.id}:${x.m.id}`)));
   }
 
@@ -1403,7 +1329,7 @@ class HubApp extends ApplicationV2 {
     this.render();
     try {
       const synced = new Set();
-      for (const p of new Map(list.filter((x) => x.p.ccLinked).map((x) => [x.p.id, x.p])).values()) {
+      for (const p of new Map(list.filter((x) => cloudWanted(x.p)).map((x) => [x.p.id, x.p])).values()) {
         try {
           if (await syncFromCompcon(p, { quiet: true })) synced.add(p.id);
         } catch (err) {
@@ -1471,22 +1397,24 @@ async function syncFromSheet(actor, button) {
     if (synced) pilots = (await appCall({ action: 'pull' })).pilots;
     const done = await applyActors(pilots, (x) => x.id === p.id);
     if (!synced && !done) ui.notifications.info('COMP/CON: нової версії немає.');
-    if (!game.user.isGM) {
-      await reportPlayerLinks(pilots).catch((err) => console.warn(`${MODULE} | links:`, err));
-      await refreshPlayerEconomy(pilots).catch((err) => console.warn(`${MODULE} | economy:`, err));
-    }
+    await reportPlayerLinks(pilots).catch((err) => console.warn(`${MODULE} | links:`, err));
+    await refreshSheets(pilots).catch((err) => console.warn(`${MODULE} | чаркуші:`, err));
   } catch (err) {
     console.error(`${MODULE} |`, err);
     ui.notifications.error(`Silent Stars: ${err.message}`);
   }
   sheetBusy = false;
-  button.disabled = false;
+  // Чаркуш міг перемалюватись, поки йшла синхронізація, — стан кнопки рахується наново.
+  for (const app of openSheets(actor)) renderEconomy(app);
 }
 
-function compconButton(actor, cls) {
+// Відкриті вікна актора (чаркуш Lancer — Application V1 або V2).
+const openSheets = (actor) => Object.values(actor.apps || {}).filter((a) => a?.element);
+
+function compconButton(actor, cls, active) {
   const b = node('button', cls, 'СИНХРОНІЗУВАТИ ЗМІНИ З COMP/CON');
   b.type = 'button';
-  b.disabled = sheetBusy;
+  b.disabled = sheetBusy || !active;
   b.addEventListener('click', (ev) => {
     ev.preventDefault();
     syncFromSheet(actor, b);
@@ -1496,7 +1424,8 @@ function compconButton(actor, cls) {
 
 // ----- Рядок SILENT STARS угорі чаркуша пілота -----
 //
-// Мана (шкала до наступного ЛЛ, як в апці), PR, страхові поліси, посилання на апку і кнопка
+// Мана (шкала до наступного ЛЛ, як в апці), PR, страхові поліси, share code COMP/CON зі статусом
+// (чи треба оновлювати), посилання на апку і кнопка
 // синхронізації з COMP/CON — одним рядком над чаркушем (рішення користувача 18.10.2026: замість
 // вкладки <FERUM-VOX//STATUS>, як у першому варіанті). Значення бере з прапорця economy, який
 // пише цикл синхронізації ГМа або хаб гравця. Зміна прапорця оновлює актора — чаркуш
@@ -1515,6 +1444,10 @@ const ECONOMY_CSS = `
 .ss-economy .pol { font-weight: 600; }
 .ss-economy .btns { display: inline-flex; gap: 6px; margin-left: auto; }
 .ss-economy .ssb { width: auto; height: auto; margin: 0; padding: 1px 8px; font-family: var(--header-font-family, inherit); font-size: 11px; letter-spacing: 1px; line-height: 1.6; white-space: nowrap; color: inherit; text-decoration: none; background: none; border: 1px solid var(--primary-color, #991e2a); border-radius: 0; box-shadow: none; cursor: pointer; }
+.ss-economy .code { width: 130px; height: 22px; margin: 0; padding: 0 6px; font-size: 12px; letter-spacing: 1px; text-transform: uppercase; }
+.ss-economy .st { letter-spacing: 1px; white-space: nowrap; }
+.ss-economy .dot { width: 7px; height: 7px; transform: rotate(45deg); flex: none; }
+.ss-economy .ssb:disabled { opacity: .45; cursor: default; }
 .ss-economy .ssb:hover:not(:disabled) { background: var(--primary-color, #991e2a); color: var(--light-text, #efefef); }
 `;
 
@@ -1550,6 +1483,83 @@ function manaGroup(e) {
   return grp;
 }
 
+// ----- Share code у чаркуші -----
+//
+// Код вписує власник актора; він іде в прив'язку пілота в апці (дія compconCode). Недописаний код
+// переживає перемальовування чаркуша: чернетка лежить тут, поки код не збережено.
+const codeDrafts = new Map(); // id актора → текст
+const sheetChecks = new Map(); // id пілота апки → час перевірки COMP/CON з чаркуша
+
+const canAsk = () => (game.user.isGM ? !!setting('key') : !!appSession());
+
+async function saveCode(actor, input) {
+  const code = input.value.trim().toUpperCase();
+  if (code === (flag(actor, 'cc')?.code || '')) {
+    codeDrafts.delete(actor.id);
+    return;
+  }
+  if (code && !/^[A-Z0-9]{12}$/.test(code)) {
+    ui.notifications.error('Share code — 12 латинських літер і цифр.');
+    return;
+  }
+  if (!game.user.isGM && !appSession()) {
+    new HubApp().render(true);
+    return;
+  }
+  input.disabled = true;
+  try {
+    const pilotId = flag(actor, 'pilotId');
+    const { check } = await appCall({ action: 'compconCode', pilotId, code });
+    codeDrafts.delete(actor.id);
+    await applyCheck(pilotId, check);
+  } catch (err) {
+    console.error(`${MODULE} |`, err);
+    ui.notifications.error(`Silent Stars: ${err.message}`);
+  }
+  input.disabled = false;
+}
+
+function codeField(cc, actor) {
+  const label = node('label', 'grp');
+  const input = node('input', 'code');
+  input.type = 'text';
+  input.maxLength = 12;
+  input.spellcheck = false;
+  input.autocomplete = 'off';
+  input.value = codeDrafts.get(actor.id) ?? cc.code;
+  input.addEventListener('input', (ev) => {
+    ev.stopPropagation();
+    codeDrafts.set(actor.id, input.value);
+  });
+  // Форма чаркуша не має ні зберігатися, ні надсилатися через це поле. Перемальовування прибирає
+  // поле з фокусом, і браузер може надіслати change — код зберігається, лише якщо поле на місці.
+  input.addEventListener('change', (ev) => {
+    ev.stopPropagation();
+    setTimeout(() => { if (input.isConnected) saveCode(actor, input); });
+  });
+  input.addEventListener('keydown', (ev) => {
+    ev.stopPropagation();
+    if (ev.key !== 'Enter') return;
+    ev.preventDefault();
+    input.blur();
+  });
+  label.append(node('span', 'k', 'SHARE CODE'), input);
+  return label;
+}
+
+// Відкритий чаркуш сам питає, чи змінився білд за кодом.
+async function checkFromSheet(actor) {
+  const pilotId = flag(actor, 'pilotId');
+  if (!pilotId || !actor.isOwner || !canAsk() || Date.now() - (sheetChecks.get(pilotId) || 0) < CLOUD_OPEN_MS) return;
+  sheetChecks.set(pilotId, Date.now());
+  try {
+    const { checks } = await appCall({ action: 'compconCheck', pilotIds: [pilotId] });
+    if (checks?.[pilotId]) await applyCheck(pilotId, checks[pilotId]);
+  } catch (err) {
+    console.warn(`${MODULE} | перевірка COMP/CON:`, err);
+  }
+}
+
 function statusRow(e, actor) {
   const row = node('div', 'ss-economy');
   row.append(manaGroup(e));
@@ -1561,9 +1571,22 @@ function statusRow(e, actor) {
     pol.append(node('span', 'k', 'ПОЛІСИ'), node('b', 'pol', e.policies?.length ? e.policies.join(' · ') : '—'));
     row.append(pol);
   }
+  const cc = flag(actor, 'cc');
+  const pilotId = flag(actor, 'pilotId');
+  const state = cc && ccState(cc, buildsStale(cc.builds, (id) => mechActorFor(pilotId, id), canCreateActors()));
+  if (cc) {
+    if (actor.isOwner) row.append(codeField(cc, actor));
+    const tag = node('span', 'grp st');
+    const dot = node('span', 'dot');
+    dot.style.background = CC_INK[state];
+    if (cc.error) tag.title = cc.error;
+    tag.append(dot, node('b', '', CC_TEXT[state]));
+    row.append(tag);
+  }
   const btns = node('span', 'btns');
   if (e.shopUrl) btns.append(appLink(e.shopUrl));
-  if (e.ccLinked && actor.isOwner) btns.append(compconButton(actor, 'ssb'));
+  // Без прапорця cc (функція апки ще стара) про зміни невідомо — кнопка активна.
+  if ((cc?.code || e.ccLinked) && actor.isOwner) btns.append(compconButton(actor, 'ssb', !cc || state === 'update'));
   if (btns.childElementCount) row.append(btns);
   return row;
 }
@@ -1582,8 +1605,17 @@ function renderEconomy(app, html) {
     document.head.append(style);
   }
   const content = root.querySelector('.window-content') ?? root;
-  content.querySelector(':scope > .ss-economy')?.remove();
+  const old = content.querySelector(':scope > .ss-economy');
+  const input = old?.querySelector('.code');
+  const caret = input && document.activeElement === input ? [input.selectionStart, input.selectionEnd] : null;
+  old?.remove();
   content.prepend(statusRow(e, actor));
+  if (caret) {
+    const next = content.querySelector(':scope > .ss-economy .code');
+    next?.focus({ preventScroll: true });
+    next?.setSelectionRange(...caret);
+  }
+  checkFromSheet(actor);
 }
 
 Hooks.on('renderActorSheet', renderEconomy);
@@ -1635,7 +1667,6 @@ Hooks.once('init', () => {
 Hooks.once('ready', () => {
   game.modules.get(MODULE).api = {
     syncNow: () => syncNow({ quiet: false }),
-    openLinks: () => new LinksApp().render(true),
     openHub: () => new HubApp().render(true),
     createFromApp,
     rebuildFromApp,
@@ -1644,7 +1675,7 @@ Hooks.once('ready', () => {
   restartTimer();
 });
 
-// Кнопка вікна зв'язків у вкладці налаштувань гри на бічній панелі (лише ГМу) — щоб не
+// Кнопка хабу у вкладці налаштувань гри на бічній панелі (лише ГМу) — щоб не
 // шукати модуль у списку налаштувань щоразу. Стає після стандартних кнопок налаштувань
 // чи модулів; якщо розмітка вкладки інша — у кінець вкладки.
 Hooks.on('renderSettings', (_app, html) => {
